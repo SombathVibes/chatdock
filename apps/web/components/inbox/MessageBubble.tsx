@@ -74,7 +74,7 @@ export function MessageBubble({
         <div className="w-7 shrink-0">{lastOfRun && <Avatar name={senderName} size="xs" />}</div>
       )}
 
-      <div className={`group flex max-w-[min(72%,560px)] flex-col ${out ? 'items-end' : 'items-start'}`}>
+      <div className={`group flex max-w-[86%] flex-col sm:max-w-[min(72%,560px)] ${out ? 'items-end' : 'items-start'}`}>
         {m.type === 'location' && m.meta ? (
           <>
             {isGroup && !out && firstOfRun && (

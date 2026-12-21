@@ -67,7 +67,8 @@ export function Composer({
   onSendText: (text: string) => void;
   onSendVoice: (audio: Blob, duration: number) => void;
   onSendMedia: (file: File, caption?: string) => void;
-  onSendSticker: (sticker: StickerItem) => void;
+  /** Telegram only; without it the sticker button is hidden. */
+  onSendSticker?: (sticker: StickerItem) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [mode, setMode] = useState<Mode>('idle');
@@ -300,14 +301,14 @@ export function Composer({
   const lockProgress = Math.min(1, -drag.dy / -LOCK_DY);
 
   return (
-    <div className="relative mx-auto flex max-w-3xl items-end gap-2">
+    <div className="relative mx-auto flex max-w-3xl items-end gap-1.5 md:gap-2">
       {hint && (
         <div className="absolute -top-11 right-0 z-20 animate-in rounded-full bg-[var(--text)] px-3.5 py-1.5 text-xs whitespace-nowrap text-[var(--surface)] shadow-lg">
           {hint}
         </div>
       )}
 
-      {stickersOpen && (
+      {stickersOpen && onSendSticker && (
         <StickerPicker
           onClose={() => setStickersOpen(false)}
           onPick={(item) => {
@@ -323,7 +324,7 @@ export function Composer({
         aria-label="Attach photo, video or file"
         title="Attach"
         disabled={recording}
-        className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface)]/92 text-[var(--muted)] shadow-[0_4px_24px_rgba(0,0,0,0.10)] ring-1 ring-[var(--border)] backdrop-blur-xl transition hover:text-[var(--accent)] disabled:opacity-40"
+        className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)]/92 md:size-12 text-[var(--muted)] shadow-[0_4px_24px_rgba(0,0,0,0.10)] ring-1 ring-[var(--border)] backdrop-blur-xl transition hover:text-[var(--accent)] disabled:opacity-40"
       >
         <Paperclip className="size-[21px] -rotate-45" strokeWidth={1.8} />
       </button>
@@ -366,9 +367,9 @@ export function Composer({
           </div>
         )}
 
-        <div className="flex min-h-12 items-end">
+        <div className="flex min-h-11 items-end md:min-h-12">
           {recording ? (
-            <div className="flex h-12 flex-1 items-center gap-3 overflow-hidden pr-3 pl-2.5">
+            <div className="flex h-11 flex-1 items-center gap-2 overflow-hidden pr-3 pl-2 md:h-12 md:gap-3 md:pl-2.5">
               {mode === 'locked' ? (
                 <button
                   onClick={() => stopRecording(false)}
@@ -425,9 +426,9 @@ export function Composer({
                   }
                 }}
                 placeholder={files.length ? 'Add a caption…' : placeholder}
-                className="max-h-40 min-w-0 flex-1 resize-none bg-transparent pr-1.5 pl-4 py-3 text-[14.5px] leading-6 outline-none placeholder:text-[var(--muted)]"
+                className={`max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2.5 pl-4 ${onSendSticker ? 'pr-1.5' : 'pr-4'} md:py-3 text-base leading-6 outline-none placeholder:text-[var(--muted)] md:text-[14.5px]`}
               />
-              <button
+              {onSendSticker && <button
                 data-sticker-toggle
                 onClick={() => setStickersOpen((v) => !v)}
                 aria-label="Stickers"
@@ -437,7 +438,7 @@ export function Composer({
                 }`}
               >
                 <Smile className="size-[23px]" strokeWidth={1.7} />
-              </button>
+              </button>}
             </>
           )}
         </div>
@@ -476,7 +477,7 @@ export function Composer({
           onContextMenu={(e) => e.preventDefault()}
           aria-label={mode === 'locked' ? 'Send voice message' : canSend ? 'Send' : 'Hold to record a voice message'}
           title={mode === 'locked' ? 'Send (Enter)' : canSend ? 'Send (Enter)' : 'Hold to record, release to send'}
-          className={`relative flex size-12 touch-none items-center justify-center rounded-full bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-white shadow-lg shadow-violet-500/30 transition select-none active:brightness-110 ${
+          className={`relative flex size-11 touch-none md:size-12 items-center justify-center rounded-full bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-white shadow-lg shadow-violet-500/30 transition select-none active:brightness-110 ${
             mode === 'holding' ? 'scale-[1.35]' : 'hover:brightness-110'
           }`}
           style={mode === 'holding' ? { transform: `translate(${drag.dx * 0.25}px, ${drag.dy * 0.25}px) scale(1.35)` } : undefined}

@@ -3,11 +3,21 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { LoaderCircle } from 'lucide-react';
-import { PAGE_SIZE, api, type Channel, type Conversation, type Me, type Message, type StickerItem } from '@/lib/api';
+import {
+  PAGE_SIZE,
+  api,
+  type Channel,
+  type ChannelItem,
+  type Conversation,
+  type Me,
+  type Message,
+  type StickerItem,
+} from '@/lib/api';
 import { refreshStickers } from './StickerPicker';
 import { CHANNEL_META } from './Avatar';
 import { ChatView } from './ChatView';
-import { ConversationList, type Tab } from './ConversationList';
+import { ChannelsPage } from './ChannelsPage';
+import { ConversationList, type PageOption, type Tab } from './ConversationList';
 import { EmptyState } from './EmptyState';
 import { InfoPanel } from './InfoPanel';
 import { Rail, type Source } from './Rail';
@@ -21,7 +31,12 @@ interface Thread {
   loadingOlder: boolean;
 }
 
-const EMPTY_THREAD: Thread = { messages: [], hasMore: false, loading: true, loadingOlder: false };
+const EMPTY_THREAD: Thread = {
+  messages: [],
+  hasMore: false,
+  loading: true,
+  loadingOlder: false,
+};
 
 function byLatest(a: Conversation, b: Conversation) {
   return (b.lastMessageAt ? Date.parse(b.lastMessageAt) : 0) - (a.lastMessageAt ? Date.parse(a.lastMessageAt) : 0);
@@ -36,7 +51,16 @@ export function Inbox() {
   // Threads are cached per conversation, so switching back is instant.
   const [threads, setThreads] = useState<Record<string, Thread>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [source, setSource] = useState<Source>('all');
+  const [source, setSourceRaw] = useState<Source>('all');
+  /** Facebook view: only this Page's chats (a channel id). */
+  const [pageId, setPageId] = useState<string | null>(null);
+  /** The Channels page (owners/admins) instead of the chat list. */
+  const [view, setView] = useState<'inbox' | 'channels'>('inbox');
+  const setSource = useCallback((s: Source) => {
+    setSourceRaw(s);
+    setPageId(null);
+    setView('inbox');
+  }, []);
   const [tab, setTab] = useState<Tab>('all');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -59,8 +83,31 @@ export function Inbox() {
 
   // Who is logged in. The API redirects to /login (or /change-password) if needed.
   useEffect(() => {
-    api.me().then((user) => (user.mustChangePassword ? window.location.replace('/change-password') : setMe(user))).catch(() => {});
+    api
+      .me()
+      .then((user) => (user.mustChangePassword ? window.location.replace('/change-password') : setMe(user)))
+      .catch(() => {});
   }, []);
+
+  // Back from "Connect Facebook Pages": say what happened, then clean the address bar.
+  useEffect(() => {
+    if (!me) return;
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('facebook');
+    if (!result) return;
+    if (result === 'connected') {
+      const pages = params.get('pages');
+      toast(pages ? `Facebook connected: ${pages}` : 'Facebook connected.');
+      if (params.get('failed')) toast(`Could not connect: ${params.get('failed')}`);
+      api
+        .channels()
+        .then(setChannels)
+        .catch(() => {});
+    } else {
+      toast(params.get('message') ?? 'Facebook connection failed.');
+    }
+    history.replaceState(history.state, '', window.location.pathname);
+  }, [me, toast]);
 
   // Initial load, once logged in.
   useEffect(() => {
@@ -95,12 +142,21 @@ export function Inbox() {
           const i = list.findIndex((m) => m.status === 'sending' && m.text === message.text);
           if (i !== -1) list = list.filter((_, j) => j !== i);
         }
-        return { ...all, [conversation.id]: { ...t, messages: [...list, message] } };
+        return {
+          ...all,
+          [conversation.id]: { ...t, messages: [...list, message] },
+        };
       });
 
       if (isOpen && message.direction === 'in') void api.markRead(conversation.id);
       setConversations((prev) =>
-        [{ ...conversation, unreadCount: isOpen ? 0 : conversation.unreadCount }, ...prev.filter((c) => c.id !== conversation.id)].sort(byLatest),
+        [
+          {
+            ...conversation,
+            unreadCount: isOpen ? 0 : conversation.unreadCount,
+          },
+          ...prev.filter((c) => c.id !== conversation.id),
+        ].sort(byLatest),
       );
       setChannels((prev) =>
         prev.some((c) => c.id === conversation.channel.id) ? prev : [...prev, { ...conversation.channel, externalId: '' }],
@@ -118,6 +174,10 @@ export function Inbox() {
 
   const openConversation = useCallback(
     (id: string) => {
+      // Phones show one screen at a time: remember the chat in history so Back returns to the list.
+      if (window.matchMedia('(max-width: 767px)').matches && !history.state?.dlChat) {
+        history.pushState({ dlChat: true }, '');
+      }
       setSelectedId(id);
       setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, unreadCount: 0 } : c)));
       void api.markRead(id).catch(() => {});
@@ -129,7 +189,15 @@ export function Inbox() {
         .then((msgs) =>
           setThreads((all) => {
             const pending = all[id]?.messages.filter((m) => m.status) ?? [];
-            return { ...all, [id]: { messages: [...msgs, ...pending], hasMore: msgs.length === PAGE_SIZE, loading: false, loadingOlder: false } };
+            return {
+              ...all,
+              [id]: {
+                messages: [...msgs, ...pending],
+                hasMore: msgs.length === PAGE_SIZE,
+                loading: false,
+                loadingOlder: false,
+              },
+            };
           }),
         )
         .catch((e: Error) => {
@@ -138,6 +206,23 @@ export function Inbox() {
         });
     },
     [patchThread, toast],
+  );
+
+  // From the Channels page: a Page shows its chats, a group opens its chat.
+  const openFromChannels = useCallback(
+    (item: ChannelItem) => {
+      setView('inbox');
+      if (item.kind === 'facebook') {
+        setSourceRaw('facebook');
+        setPageId(item.id);
+        setSelectedId(null);
+      } else {
+        setSourceRaw('telegram');
+        setPageId(null);
+        openConversation(item.id);
+      }
+    },
+    [openConversation],
   );
 
   const loadOlder = useCallback(() => {
@@ -256,7 +341,12 @@ export function Inbox() {
   // Shared optimistic flow for photos, files and stickers: show now, swap in the saved message, mark failed on error.
   const pendingSend = useRef(new Map<string, () => Promise<Message>>());
   const sendOptimistic = useCallback(
-    (conversationId: string, temp: Omit<Message, 'id' | 'conversationId' | 'direction' | 'sentAt' | 'sender' | 'status'>, run: () => Promise<Message>, retryOf?: string) => {
+    (
+      conversationId: string,
+      temp: Omit<Message, 'id' | 'conversationId' | 'direction' | 'sentAt' | 'sender' | 'status'>,
+      run: () => Promise<Message>,
+      retryOf?: string,
+    ) => {
       const tempId = retryOf ?? `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       pendingSend.current.set(tempId, run);
       const message: Message = {
@@ -348,12 +438,35 @@ export function Inbox() {
     const q = deferredQuery.trim().toLowerCase();
     return conversations.filter((c) => {
       if (source !== 'all' && c.channel.type !== source) return false;
+      if (pageId && c.channel.id !== pageId) return false;
       if (tab === 'unread' && !c.unreadCount) return false;
       if ((tab === 'group' || tab === 'private') && c.type !== tab) return false;
       if (q && !c.title.toLowerCase().includes(q) && !c.lastMessagePreview?.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [conversations, source, tab, deferredQuery]);
+  }, [conversations, source, pageId, tab, deferredQuery]);
+
+  // Facebook Pages for the "All Pages ▾" picker, with unread counts.
+  const pages = useMemo<PageOption[]>(() => {
+    const unreadBy = new Map<string, number>();
+    for (const c of conversations)
+      if (c.channel.type === 'facebook') unreadBy.set(c.channel.id, (unreadBy.get(c.channel.id) ?? 0) + c.unreadCount);
+    return channels
+      .filter((ch) => ch.type === 'facebook')
+      .map((ch) => ({
+        id: ch.id,
+        name: ch.name,
+        unread: unreadBy.get(ch.id) ?? 0,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [channels, conversations]);
+  const canManage = me?.role === 'owner' || me?.role === 'admin';
+
+  const openChannels = useCallback(() => {
+    setSelectedId(null);
+    setInfoOpen(false);
+    setView('channels');
+  }, []);
 
   // Keyboard: ⌘K / Ctrl+K search, Alt+↑/↓ switch chat, Esc closes.
   useEffect(() => {
@@ -394,17 +507,37 @@ export function Inbox() {
   const thread = selectedId ? (threads[selectedId] ?? EMPTY_THREAD) : null;
 
   // Nothing private is rendered until the session is confirmed.
+  // Back to the list (phones). Uses history when we pushed a state, so the Back gesture and button agree.
+  const closeChat = useCallback(() => {
+    if (history.state?.dlChat) history.back();
+    else {
+      setSelectedId(null);
+      setInfoOpen(false);
+    }
+  }, []);
+  useEffect(() => {
+    const onPop = () => {
+      setSelectedId(null);
+      setInfoOpen(false);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   if (!me) {
     return (
-      <div className="flex h-screen items-center justify-center text-[var(--muted)]">
+      <div className="flex h-dvh items-center justify-center text-[var(--muted)]">
         <LoaderCircle className="size-6 animate-spin" />
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-dvh flex-col overflow-hidden md:flex-row">
       <Rail
+        hidden={!!selected && view === 'inbox'}
+        channelsOpen={view === 'channels'}
+        onChannels={canManage ? openChannels : undefined}
         source={source}
         onSource={setSource}
         unread={unread}
@@ -413,48 +546,69 @@ export function Inbox() {
         onTeam={() => setTeamOpen(true)}
         onLogout={logout}
       />
-      <ConversationList
-        ref={searchRef}
-        title={source === 'all' ? 'Inbox' : CHANNEL_META[source].label}
-        channels={channels}
-        conversations={visible}
-        loading={loadingList}
-        selectedId={selectedId}
-        onSelect={openConversation}
-        tab={tab}
-        onTab={setTab}
-        query={query}
-        onQuery={setQuery}
-        unreadTotal={unread[source]}
-      />
-      {selected && thread ? (
-        <>
-          <ChatView
-            meId={me?.id}
-            conversation={selected}
-            messages={thread.messages}
-            loading={thread.loading && thread.messages.length === 0}
-            hasMore={thread.hasMore}
-            loadingOlder={thread.loadingOlder}
-            onLoadOlder={loadOlder}
-            onSend={(text) => send(selected.id, text)}
-            onSendVoice={(audio, duration) => sendVoice(selected.id, audio, duration)}
-            onSendMedia={(file, caption) => sendMedia(selected.id, file, caption)}
-            onSendSticker={(sticker) => sendSticker(selected.id, sticker)}
-            onRetry={(m) => {
-              const voice = pendingVoice.current.get(m.id);
-              const other = pendingSend.current.get(m.id);
-              if (voice) sendVoice(selected.id, voice.audio, voice.duration, m.id);
-              else if (other) sendOptimistic(selected.id, m, other, m.id);
-              else if (m.text) send(selected.id, m.text, m.id);
-            }}
-            infoOpen={infoOpen}
-            onToggleInfo={() => setInfoOpen((v) => !v)}
-          />
-          {infoOpen && <InfoPanel conversation={selected} messages={thread.messages} onClose={() => setInfoOpen(false)} />}
-        </>
+      {view === 'channels' ? (
+        <ChannelsPage
+          onOpen={openFromChannels}
+          onChanged={() =>
+            api
+              .channels()
+              .then(setChannels)
+              .catch(() => {})
+          }
+          onError={toast}
+        />
       ) : (
-        <EmptyState channels={channels} />
+        <>
+          <ConversationList
+            ref={searchRef}
+            hidden={!!selected}
+            title={source === 'all' ? 'Inbox' : CHANNEL_META[source].label}
+            pages={source === 'facebook' ? pages : undefined}
+            pageId={pageId}
+            onPage={setPageId}
+            onManage={canManage ? openChannels : undefined}
+            channels={channels}
+            conversations={visible}
+            loading={loadingList}
+            selectedId={selectedId}
+            onSelect={openConversation}
+            tab={tab}
+            onTab={setTab}
+            query={query}
+            onQuery={setQuery}
+            unreadTotal={unread[source]}
+          />
+          {selected && thread ? (
+            <>
+              <ChatView
+                meId={me?.id}
+                conversation={selected}
+                messages={thread.messages}
+                loading={thread.loading && thread.messages.length === 0}
+                hasMore={thread.hasMore}
+                loadingOlder={thread.loadingOlder}
+                onLoadOlder={loadOlder}
+                onSend={(text) => send(selected.id, text)}
+                onSendVoice={(audio, duration) => sendVoice(selected.id, audio, duration)}
+                onSendMedia={(file, caption) => sendMedia(selected.id, file, caption)}
+                onSendSticker={(sticker) => sendSticker(selected.id, sticker)}
+                onRetry={(m) => {
+                  const voice = pendingVoice.current.get(m.id);
+                  const other = pendingSend.current.get(m.id);
+                  if (voice) sendVoice(selected.id, voice.audio, voice.duration, m.id);
+                  else if (other) sendOptimistic(selected.id, m, other, m.id);
+                  else if (m.text) send(selected.id, m.text, m.id);
+                }}
+                infoOpen={infoOpen}
+                onToggleInfo={() => setInfoOpen((v) => !v)}
+                onBack={closeChat}
+              />
+              {infoOpen && <InfoPanel conversation={selected} messages={thread.messages} onClose={() => setInfoOpen(false)} />}
+            </>
+          ) : (
+            <EmptyState channels={channels} />
+          )}
+        </>
       )}
       {teamOpen && <TeamPanel me={me} onClose={() => setTeamOpen(false)} onError={toast} />}
       <Toasts toasts={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />

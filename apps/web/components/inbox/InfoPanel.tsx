@@ -45,7 +45,7 @@ export function InfoPanel({
   }
 
   return (
-    <aside className="flex w-[300px] shrink-0 animate-in flex-col overflow-y-auto border-l border-[var(--border)] bg-[var(--surface)]">
+    <aside className="fixed inset-y-0 right-0 z-40 flex w-full shrink-0 animate-in flex-col overflow-y-auto bg-[var(--surface)] shadow-2xl sm:w-[340px] sm:border-l sm:border-[var(--border)] xl:static xl:w-[300px] xl:shadow-none">
       <div className="flex justify-end p-3">
         <button onClick={onClose} aria-label="Close details" className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]">
           <X className="size-4" />

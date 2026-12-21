@@ -4,7 +4,7 @@ import {
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
-import { Bot, InputFile, type Context } from 'grammy';
+import { Bot, GrammyError, InputFile, type Context } from 'grammy';
 import type { Message } from 'grammy/types';
 import type { MessageMeta, MessageType } from '../../db/schema.js';
 import { InboxService } from '../../inbox/inbox.service.js';
@@ -22,6 +22,8 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   private channelId?: string;
   private botId?: number;
   private botUsername?: string;
+  /** Groups the bot was told to leave (kept in the channel's config, so they stay hidden after restarts). */
+  private readonly left = new Set<string>();
 
   constructor(private readonly inbox: InboxService) {}
 
@@ -50,6 +52,8 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       name: `@${me.username}`,
     });
     this.channelId = channel.id;
+    const saved = (await this.inbox.channelsOfType('telegram')).find((c) => c.id === channel.id);
+    for (const id of (saved?.config.leftGroups as string[] | undefined) ?? []) this.left.add(id);
     this.botId = me.id;
     this.botUsername = me.username;
     this.bot = bot;
@@ -73,6 +77,34 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       .catch((err: Error) => this.logger.error(`Telegram polling stopped: ${err.message}`));
   }
 
+  /** For the Channels page. */
+  info() {
+    return { connected: this.enabled, username: this.botUsername ?? null, channelId: this.channelId ?? null };
+  }
+
+  hasLeft(chatId: string) {
+    return this.left.has(chatId);
+  }
+
+  /** The bot leaves a group. Its chat history stays; adding the bot again brings the group back. */
+  async leaveGroup(chatId: string) {
+    if (!this.bot || !this.channelId) throw new Error('The Telegram bot is not running.');
+    try {
+      await this.bot.api.leaveChat(chatId);
+    } catch (err) {
+      // Already removed from the group, or the group is gone: that's the result we want.
+      if (!(err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403))) throw err;
+    }
+    this.left.add(chatId);
+    await this.saveLeft();
+  }
+
+  private async saveLeft() {
+    if (!this.channelId) return;
+    const saved = (await this.inbox.channelsOfType('telegram')).find((c) => c.id === this.channelId);
+    await this.inbox.setChannelConfig(this.channelId, { ...(saved?.config ?? {}), leftGroups: [...this.left] });
+  }
+
   async onApplicationShutdown() {
     await this.bot?.stop();
   }
@@ -91,6 +123,9 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     if (msg.migrate_from_chat_id) return;
 
     const isPrivate = chat.type === 'private';
+
+    // A message from a group we left means someone added the bot back.
+    if (!isPrivate && this.left.delete(String(chat.id))) await this.saveLeft();
 
     // "/start" is sent automatically by Telegram: when a customer presses Start,
     // and when the bot is added through the "add to group" link. Not real chat.

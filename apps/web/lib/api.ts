@@ -11,6 +11,14 @@ export interface Channel {
   externalId: string;
 }
 
+export interface FacebookStatus {
+  webhookReady: boolean;
+  appIdSet: boolean;
+  /** The "Connect Facebook Pages" button can be used. */
+  loginReady: boolean;
+  pages: { id: string; name: string; source: 'login' | 'env' }[];
+}
+
 export interface Conversation {
   id: string;
   type: 'private' | 'group';
@@ -49,6 +57,24 @@ export interface Message {
   status?: 'sending' | 'failed';
   /** Local recording shown while a voice message is still uploading. */
   localUrl?: string;
+}
+
+export interface ChannelItem {
+  kind: 'facebook' | 'telegram';
+  /** Facebook: the channel id. Telegram: the group's conversation id. */
+  id: string;
+  externalId: string;
+  name: string;
+  chats: number;
+  unread: number;
+  lastMessageAt: string | null;
+  removable: boolean;
+}
+
+export interface ChannelsOverview {
+  telegram: { connected: boolean; username: string | null };
+  facebook: { loginReady: boolean };
+  items: ChannelItem[];
 }
 
 export interface Me {
@@ -145,6 +171,14 @@ export const api = {
     request<{ preview: LinkPreviewData | null }>(`/link-preview?url=${encodeURIComponent(url)}`).then((r) => r.preview),
   // Inbox
   channels: () => request<Channel[]>('/channels'),
+  /** Admins only. */
+  facebookStatus: () => request<FacebookStatus>('/channels/facebook/status'),
+  disconnectFacebookPage: (pageId: string) =>
+    request<void>(`/channels/facebook/pages/${encodeURIComponent(pageId)}`, { method: 'DELETE' }),
+  /** Admins only: every connected Facebook Page and Telegram group. */
+  channelsOverview: () => request<ChannelsOverview>('/channels/overview'),
+  leaveTelegramGroup: (conversationId: string) =>
+    request<void>(`/channels/telegram/groups/${conversationId}`, { method: 'DELETE' }),
   conversations: () => request<Conversation[]>('/conversations'),
   messages: (id: string, before?: string) =>
     request<Message[]>(`/conversations/${id}/messages?limit=${PAGE_SIZE}${before ? `&before=${before}` : ''}`),
@@ -189,5 +223,8 @@ export const api = {
 
 export function mediaUrl(message: Message) {
   if (message.localUrl) return message.localUrl;
-  return message.mediaRef ? `/api/media/telegram/${message.mediaRef}` : null;
+  if (!message.mediaRef) return null;
+  // "local:<id>" = a copy kept on our server (Facebook media); anything else is a Telegram file_id.
+  if (message.mediaRef.startsWith('local:')) return `/api/media/local/${message.mediaRef.slice(6)}`;
+  return `/api/media/telegram/${message.mediaRef}`;
 }

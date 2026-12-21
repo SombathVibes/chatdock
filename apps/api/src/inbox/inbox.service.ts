@@ -9,6 +9,7 @@ import {
   messages,
   type ChannelType,
   type ConversationType,
+  type MessageDirection,
   type MessageMeta,
   type MessageType,
   stickerSets,
@@ -17,6 +18,8 @@ import { InboxGateway } from './inbox.gateway.js';
 
 export interface IncomingMessage {
   channelId: string;
+  /** 'out' for a reply the account sent outside the inbox (e.g. from Meta Business Suite). */
+  direction?: MessageDirection;
   conversation: { externalId: string; type: ConversationType; title: string };
   contact?: { externalId: string; name: string; username?: string | null };
   message: {
@@ -88,6 +91,48 @@ export class InboxService {
       .where(and(eq(conversations.channelId, channelId), eq(conversations.externalId, fromExternalId)));
   }
 
+  /** Channels of one platform, with their stored settings (e.g. encrypted Page tokens). */
+  channelsOfType(type: ChannelType) {
+    return this.db.select().from(channels).where(eq(channels.type, type));
+  }
+
+  async setChannelConfig(id: string, config: Record<string, unknown>) {
+    await this.db.update(channels).set({ config }).where(eq(channels.id, id));
+  }
+
+  /** Per channel: number of chats, unread messages and the latest message time. */
+  channelStats() {
+    return this.db
+      .select({
+        channelId: conversations.channelId,
+        chats: sql<number>`count(*)::int`,
+        unread: sql<number>`coalesce(sum(${conversations.unreadCount}), 0)::int`,
+        lastMessageAt: sql<string | null>`max(${conversations.lastMessageAt})`,
+      })
+      .from(conversations)
+      .groupBy(conversations.channelId);
+  }
+
+  /** Group chats of one channel (Telegram groups the bot is in), newest first. */
+  groupsOf(channelId: string) {
+    return this.db
+      .select({
+        id: conversations.id,
+        externalId: conversations.externalId,
+        title: conversations.title,
+        unreadCount: conversations.unreadCount,
+        lastMessageAt: conversations.lastMessageAt,
+      })
+      .from(conversations)
+      .where(and(eq(conversations.channelId, channelId), eq(conversations.type, 'group')))
+      .orderBy(sql`${conversations.lastMessageAt} desc nulls last`);
+  }
+
+  async conversationById(id: string) {
+    const [row] = await this.db.select().from(conversations).where(eq(conversations.id, id));
+    return row ?? null;
+  }
+
   listChannels() {
     return this.db
       .select({
@@ -131,7 +176,7 @@ export class InboxService {
       .values({
         conversationId: conversation.id,
         contactId,
-        direction: 'in',
+        direction: input.direction ?? 'in',
         type: message.type,
         text: message.text ?? null,
         mediaRef: message.mediaRef ?? null,
@@ -150,8 +195,10 @@ export class InboxService {
       .set({
         lastMessageAt: message.sentAt,
         lastMessagePreview: preview(message.type, message.text),
-        // Join/leave notices don't count as unread.
-        ...(message.type === 'system' ? {} : { unreadCount: sql`${conversations.unreadCount} + 1` }),
+        // Join/leave notices and our own side's messages don't count as unread.
+        ...(message.type === 'system' || input.direction === 'out'
+          ? {}
+          : { unreadCount: sql`${conversations.unreadCount} + 1` }),
       })
       .where(eq(conversations.id, conversation.id));
 
@@ -182,6 +229,11 @@ export class InboxService {
         meta: out.meta ?? null,
         externalId: out.externalId,
         sentAt,
+      })
+      // Facebook may deliver the echo of our reply before the send call returns: keep one copy.
+      .onConflictDoUpdate({
+        target: [messages.conversationId, messages.externalId],
+        set: { sentByUserId: out.sentByUserId ?? null, mediaRef: out.mediaRef ?? null },
       })
       .returning({ id: messages.id });
 

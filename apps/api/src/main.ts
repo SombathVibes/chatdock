@@ -22,7 +22,8 @@ async function bootstrap() {
       // so we see the real client IP. Behind another proxy, set TRUST_PROXY to its address.
       trustProxy: process.env.TRUST_PROXY ?? 'loopback',
     }),
-    { bufferLogs: true },
+    // rawBody: Facebook signs the exact bytes of each webhook.
+    { bufferLogs: true, rawBody: true },
   );
 
   await app.register(cookie as never);

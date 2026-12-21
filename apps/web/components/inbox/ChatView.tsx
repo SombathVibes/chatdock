@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDown, LoaderCircle, PanelRight, Users } from 'lucide-react';
+import { ArrowDown, ChevronLeft, Clock, LoaderCircle, PanelRight, Users } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Conversation, Message, StickerItem } from '@/lib/api';
 import { dayLabel, sameDay } from '@/lib/format';
@@ -34,6 +34,7 @@ export function ChatView({
   onRetry,
   infoOpen,
   onToggleInfo,
+  onBack,
 }: {
   meId?: string;
   conversation: Conversation;
@@ -49,6 +50,8 @@ export function ChatView({
   onRetry: (m: Message) => void;
   infoOpen: boolean;
   onToggleInfo: () => void;
+  /** Phones: back to the chat list. */
+  onBack: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -118,8 +121,15 @@ export function ChatView({
   }
 
   return (
-    <section className="chat-pattern flex min-w-0 flex-1 flex-col">
-      <header className="flex h-[68px] shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--surface)]/85 px-5 backdrop-blur">
+    <section className="chat-pattern flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-[var(--border)] bg-[var(--surface)]/85 pr-2 pl-1.5 backdrop-blur md:h-[68px] md:gap-3 md:px-5">
+        <button
+          onClick={onBack}
+          aria-label="Back to chats"
+          className="flex size-10 shrink-0 items-center justify-center rounded-full text-[var(--accent)] transition hover:bg-[var(--surface-2)] md:hidden"
+        >
+          <ChevronLeft className="size-6" />
+        </button>
         <Avatar name={conversation.title} size="sm" channel={conversation.channel.type} group={isGroup} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold tracking-tight">{conversation.title}</h2>
@@ -128,7 +138,7 @@ export function ChatView({
             {isGroup ? 'Group' : 'Direct message'}
             <span className="opacity-50">·</span>
             <span className={meta.text}>{meta.label}</span>
-            <span className="truncate">{conversation.channel.name}</span>
+            <span className="hidden truncate sm:inline">{conversation.channel.name}</span>
           </p>
         </div>
         <button
@@ -161,7 +171,7 @@ export function ChatView({
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className="h-full overflow-y-auto px-6 pt-4"
+          className="h-full overflow-y-auto overscroll-contain px-2.5 pt-3 sm:px-4 md:px-6 md:pt-4"
           style={{ paddingBottom: footerHeight + 8 }}
         >
           <div ref={contentRef} className="mx-auto max-w-3xl">
@@ -212,8 +222,9 @@ export function ChatView({
         </div>
 
         {/* Floating composer: messages scroll underneath it and stay visible around it, like Telegram. */}
-        <footer ref={footerRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-4 pt-2 pb-4 sm:px-6">
+        <footer ref={footerRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),8px)] sm:px-4 md:px-6 md:pb-4">
           <div className="pointer-events-auto">
+            {conversation.channel.type === 'facebook' && <ReplyWindowNotice messages={messages} />}
             <Composer
               ref={composerRef}
               key={conversation.id}
@@ -230,10 +241,14 @@ export function ChatView({
                 setAtBottom(true);
                 onSendMedia(file, caption);
               }}
-              onSendSticker={(sticker) => {
-                setAtBottom(true);
-                onSendSticker(sticker);
-              }}
+              onSendSticker={
+                conversation.channel.type === 'telegram'
+                  ? (sticker) => {
+                      setAtBottom(true);
+                      onSendSticker(sticker);
+                    }
+                  : undefined
+              }
             />
           </div>
         </footer>
@@ -259,7 +274,7 @@ export function ChatView({
           <button
             onClick={() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })}
             style={{ bottom: footerHeight + 8 }}
-            className="absolute right-6 z-10 flex size-10 animate-in items-center justify-center rounded-full bg-[var(--surface)] text-[var(--muted)] shadow-lg ring-1 ring-[var(--border)] hover:text-[var(--text)]"
+            className="absolute right-3 z-10 flex md:right-6 size-10 animate-in items-center justify-center rounded-full bg-[var(--surface)] text-[var(--muted)] shadow-lg ring-1 ring-[var(--border)] hover:text-[var(--text)]"
             aria-label="Jump to latest"
           >
             <ArrowDown className="size-4" />
@@ -268,5 +283,54 @@ export function ChatView({
       </div>
 
     </section>
+  );
+}
+
+/**
+ * Messenger only allows a Page to reply within 24 hours of the customer's last message.
+ * Shows how long is left, or that the window has closed.
+ */
+function ReplyWindowNotice({ messages }: { messages: Message[] }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const lastIn = [...messages].reverse().find((m) => m.direction === 'in' && !m.status);
+  if (!lastIn) return null;
+  const left = Date.parse(lastIn.sentAt) + 24 * 3600_000 - now;
+  // Plenty of time: say nothing.
+  if (left > 3 * 3600_000) return null;
+
+  const closed = left <= 0;
+  const totalMinutes = Math.max(1, Math.ceil(left / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return (
+    <div
+      className={`mx-auto mb-2 flex max-w-3xl items-start gap-2 rounded-2xl border px-3.5 py-2.5 text-[13px] shadow-sm backdrop-blur ${
+        closed
+          ? 'border-rose-500/25 bg-rose-50/95 text-rose-900 dark:bg-rose-950/90 dark:text-rose-100'
+          : 'border-amber-500/25 bg-amber-50/95 text-amber-900 dark:bg-amber-950/90 dark:text-amber-100'
+      }`}
+    >
+      <Clock className="mt-0.5 size-4 shrink-0" />
+      <p>
+        {closed ? (
+          <>
+            <b>Reply window closed.</b> Facebook only allows replies within 24 hours of the customer&apos;s last message.
+            You can reply again when they write to the Page.
+          </>
+        ) : (
+          <>
+            <b>
+              {hours > 0 ? `${hours}h${minutes ? ` ${minutes}m` : ''}` : `${minutes} min`} left to reply.
+            </b>{' '}
+            Facebook only allows replies within 24 hours of the customer&apos;s last message.
+          </>
+        )}
+      </p>
+    </div>
   );
 }

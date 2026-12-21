@@ -37,7 +37,7 @@ export function UserMenu({ me, onTeam, onLogout }: { me: Me; onTeam: () => void;
       </button>
 
       {open && (
-        <div className="absolute bottom-0 left-[calc(100%+12px)] z-30 w-60 animate-in rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+        <div className="absolute right-0 bottom-[calc(100%+10px)] z-30 w-60 md:right-auto md:bottom-0 md:left-[calc(100%+12px)] animate-in rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
           <div className="flex items-center gap-2.5 px-2.5 py-2">
             <Avatar name={me.displayName} size="sm" />
             <div className="min-w-0">

@@ -1,9 +1,9 @@
 'use client';
 
-import { Check, Link2, Plus, UsersRound } from 'lucide-react';
+import { Check, ChevronRight, Link2, Plus, UsersRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { Channel } from '@/lib/api';
-import { TelegramMark } from './Avatar';
+import { api, type Channel, type FacebookStatus } from '@/lib/api';
+import { FacebookMark, TelegramMark } from './Avatar';
 
 export function telegramLinks(channel: Channel) {
   const username = channel.name.replace(/^@/, '');
@@ -56,7 +56,101 @@ export function TelegramLinks({ channel, compact }: { channel: Channel; compact?
   );
 }
 
-export function ConnectMenu({ channels }: { channels: Channel[] }) {
+/** Facebook Pages: connect with Facebook Login, share each Messenger link, disconnect. */
+function FacebookSection({ channels, onManage }: { channels: Channel[]; onManage?: () => void }) {
+  const [status, setStatus] = useState<FacebookStatus | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  // Status is for owners/admins; others just see the Pages we already know.
+  useEffect(() => {
+    api
+      .facebookStatus()
+      .then(setStatus)
+      .catch(() => {});
+  }, []);
+  const isAdmin = status !== null;
+  const pages = status?.pages ?? channels.filter((c) => c.type === 'facebook').map((c) => ({ id: c.externalId, name: c.name }));
+
+  function copy(id: string) {
+    void navigator.clipboard.writeText(`https://m.me/${id}`);
+    setCopied(id);
+    setTimeout(() => setCopied(null), 1500);
+  }
+
+  const row = 'flex w-full items-start gap-3 rounded-lg p-2 text-left transition hover:bg-[var(--surface-2)]';
+  const icon = 'flex size-8 shrink-0 items-center justify-center rounded-lg';
+
+  // Agents: the Pages' Messenger links, in a short scrolling list.
+  if (!isAdmin) {
+    return pages.length === 0 ? (
+      <p className="px-2 py-1.5 text-xs text-[var(--muted)]">No Facebook Pages yet. An owner or admin can connect them here.</p>
+    ) : (
+      <div className="max-h-56 overflow-y-auto">
+        {pages.map((page) => (
+          <button key={page.id} onClick={() => copy(page.id)} className={row}>
+            <span className={`${icon} bg-facebook text-white`}>
+              {copied === page.id ? <Check className="size-4" /> : <FacebookMark className="size-4" />}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[13px] font-semibold">{copied === page.id ? 'Link copied' : page.name}</span>
+              <span className="block truncate text-xs text-[var(--muted)]">
+                Copy Messenger link: <span className="font-mono">m.me/{page.id}</span>
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  // Owners/admins: a one-line summary. The full list lives on the Channels page.
+  return (
+    <>
+      {pages.length > 0 && (
+        <button onClick={onManage} className={row}>
+          <span className={`${icon} bg-facebook text-white`}>
+            <FacebookMark className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-semibold">
+              {pages.length} {pages.length === 1 ? 'Page' : 'Pages'} connected
+            </span>
+            <span className="block truncate text-xs text-[var(--muted)]">{pages.map((p) => p.name).join(', ')}</span>
+          </span>
+          <span className="flex items-center gap-0.5 self-center text-xs font-semibold text-[var(--accent)]">
+            Manage <ChevronRight className="size-3.5" />
+          </span>
+        </button>
+      )}
+      {status.loginReady ? (
+        <a href="/api/channels/facebook/connect" className={row}>
+          <span className={`${icon} bg-[var(--accent-soft)] text-[var(--accent)]`}>
+            <Plus className="size-4" />
+          </span>
+          <span>
+            <span className="block text-[13px] font-semibold">
+              {pages.length ? 'Add Facebook Pages' : 'Connect Facebook Pages'}
+            </span>
+            <span className="block text-xs text-[var(--muted)]">Log in with Facebook and tick the Pages to show here.</span>
+          </span>
+        </a>
+      ) : (
+        <div className={row}>
+          <span className={`${icon} bg-facebook text-white`}>
+            <FacebookMark className="size-4" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[13px] font-semibold">Connect Facebook Pages</span>
+            <span className="block text-xs text-[var(--muted)]">
+              Not set up on the server yet. Follow docs/facebook-setup.md.
+            </span>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ConnectMenu({ channels, onManage }: { channels: Channel[]; onManage?: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const telegram = channels.filter((c) => c.type === 'telegram');
@@ -64,12 +158,17 @@ export function ConnectMenu({ channels }: { channels: Channel[] }) {
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    // Capture phase + stop: Esc closes only this menu, not the open chat behind it.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      setOpen(false);
+    };
     window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', esc);
+    window.addEventListener('keydown', esc, true);
     return () => {
       window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', esc);
+      window.removeEventListener('keydown', esc, true);
     };
   }, [open]);
 
@@ -77,17 +176,22 @@ export function ConnectMenu({ channels }: { channels: Channel[] }) {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((o) => !o)}
-        aria-label="Add a group or share a chat link"
-        title="Add a group or share a chat link"
+        aria-label="Connect channels and share chat links"
+        title="Connect channels and share chat links"
         className={`flex size-8 items-center justify-center rounded-lg transition ${
-          open ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+          open
+            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+            : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
         }`}
       >
         <Plus className="size-[18px]" />
       </button>
 
       {open && (
-        <div className="absolute top-10 right-0 z-30 w-[320px] animate-in rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+        <div className="absolute top-10 right-0 z-30 w-[min(340px,calc(100vw-2rem))] animate-in rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+          <p className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] font-semibold tracking-wide text-[var(--muted)] uppercase">
+            <TelegramMark className="size-3 text-telegram" /> Telegram
+          </p>
           {telegram.length === 0 && (
             <p className="p-3 text-[13px] text-[var(--muted)]">
               No Telegram bot connected yet. Add <code className="font-mono">TELEGRAM_BOT_TOKEN</code> to the API settings.
@@ -95,14 +199,24 @@ export function ConnectMenu({ channels }: { channels: Channel[] }) {
           )}
           {telegram.map((channel) => (
             <div key={channel.id}>
-              {telegram.length > 1 && (
-                <p className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-xs font-semibold text-[var(--muted)]">
-                  <TelegramMark className="size-3 text-telegram" /> {channel.name}
-                </p>
-              )}
+              {telegram.length > 1 && <p className="px-2 pt-2 pb-1 text-xs font-semibold text-[var(--muted)]">{channel.name}</p>}
               <TelegramLinks channel={channel} compact />
             </div>
           ))}
+          <div className="my-1 border-t border-[var(--border)]" />
+          <p className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-[11px] font-semibold tracking-wide text-[var(--muted)] uppercase">
+            <FacebookMark className="size-3 text-facebook" /> Facebook
+          </p>
+          <FacebookSection
+            channels={channels}
+            onManage={
+              onManage &&
+              (() => {
+                setOpen(false);
+                onManage();
+              })
+            }
+          />
         </div>
       )}
     </div>

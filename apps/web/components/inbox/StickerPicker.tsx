@@ -116,7 +116,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (item: StickerItem)
       ref={boxRef}
       role="dialog"
       aria-label="Stickers"
-      className="absolute right-14 bottom-[calc(100%+10px)] z-30 flex h-[400px] w-[360px] max-w-[calc(100vw-2rem)] animate-in flex-col overflow-hidden rounded-2xl bg-[var(--surface)]/95 shadow-2xl ring-1 ring-[var(--border)] backdrop-blur-xl"
+      className="absolute right-0 bottom-[calc(100%+10px)] z-30 flex h-[min(400px,60dvh)] w-[min(360px,100%)] lg:right-14 animate-in flex-col overflow-hidden rounded-2xl bg-[var(--surface)]/95 shadow-2xl ring-1 ring-[var(--border)] backdrop-blur-xl"
     >
       <div className="flex items-center justify-between px-3.5 pt-3 pb-1.5">
         <p className="truncate text-xs font-semibold tracking-wide text-[var(--muted)] uppercase">

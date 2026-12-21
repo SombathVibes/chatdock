@@ -1,10 +1,10 @@
 'use client';
 
-import { Search, X } from 'lucide-react';
-import { forwardRef } from 'react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { forwardRef, useEffect, useRef, useState } from 'react';
 import type { Channel, Conversation } from '@/lib/api';
 import { listTime } from '@/lib/format';
-import { Avatar } from './Avatar';
+import { Avatar, FacebookMark } from './Avatar';
 import { ConnectMenu } from './ConnectMenu';
 
 export type Tab = 'all' | 'unread' | 'group' | 'private';
@@ -28,24 +28,144 @@ interface Props {
   query: string;
   onQuery: (q: string) => void;
   unreadTotal: number;
+  /** Hidden on phones while a chat is open. */
+  hidden?: boolean;
+  /** Facebook view: pick one Page (shown when there are two or more). */
+  pages?: PageOption[];
+  pageId?: string | null;
+  onPage?: (id: string | null) => void;
+  onManage?: () => void;
+}
+
+export interface PageOption {
+  id: string;
+  name: string;
+  unread: number;
+}
+
+/** "All Pages ▾": show only one Facebook Page's chats. */
+function PagePicker({
+  pages,
+  pageId,
+  onPage,
+}: {
+  pages: PageOption[];
+  pageId: string | null;
+  onPage: (id: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+  const current = pages.find((p) => p.id === pageId);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      setOpen(false);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc, true);
+    };
+  }, [open]);
+
+  const shown = pages.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const pick = (id: string | null) => {
+    onPage(id);
+    setOpen(false);
+    setQ('');
+  };
+  const item =
+    'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] transition hover:bg-[var(--surface-2)]';
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 rounded-xl border border-[var(--border)] px-3 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--surface-2)]"
+      >
+        <FacebookMark className="size-3.5 shrink-0 text-facebook" />
+        <span className="min-w-0 flex-1 truncate">{current ? current.name : `All Pages (${pages.length})`}</span>
+        <ChevronDown className={`size-4 shrink-0 text-[var(--muted)] transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className="absolute top-11 right-0 left-0 z-30 animate-in rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+          {pages.length > 6 && (
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Find a Page"
+              className="mb-1 w-full rounded-lg bg-[var(--surface-2)] px-2.5 py-1.5 text-base outline-none placeholder:text-[var(--muted)] md:text-[13px]"
+            />
+          )}
+          <div className="max-h-72 overflow-y-auto">
+            {!q && (
+              <button onClick={() => pick(null)} className={item}>
+                <span className="flex-1 font-medium">All Pages</span>
+                {!pageId && <Check className="size-4 text-[var(--accent)]" />}
+              </button>
+            )}
+            {shown.map((p) => (
+              <button key={p.id} onClick={() => pick(p.id)} className={item}>
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                {p.unread > 0 && (
+                  <span className="rounded-full bg-[var(--accent)] px-1.5 text-[11px] leading-5 font-semibold text-white tabular-nums">
+                    {p.unread > 99 ? '99+' : p.unread}
+                  </span>
+                )}
+                {pageId === p.id && <Check className="size-4 text-[var(--accent)]" />}
+              </button>
+            ))}
+            {shown.length === 0 && <p className="px-2 py-3 text-center text-xs text-[var(--muted)]">No Page matches.</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export const ConversationList = forwardRef<HTMLInputElement, Props>(function ConversationList(
-  { title, channels, conversations, loading, selectedId, onSelect, tab, onTab, query, onQuery, unreadTotal },
+  {
+    title,
+    channels,
+    conversations,
+    loading,
+    selectedId,
+    onSelect,
+    tab,
+    onTab,
+    query,
+    onQuery,
+    unreadTotal,
+    hidden,
+    pages,
+    pageId,
+    onPage,
+    onManage,
+  },
   searchRef,
 ) {
   return (
-    <section className="flex w-[340px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)]">
+    <section
+      className={`${hidden ? 'hidden md:flex' : 'flex'} min-h-0 w-full flex-1 flex-col bg-[var(--surface)] md:w-[300px] md:flex-none md:shrink-0 md:border-r md:border-[var(--border)] lg:w-[340px]`}
+    >
       <header className="space-y-3 px-4 pt-5 pb-3">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
           <div className="flex items-center gap-2">
-            {unreadTotal > 0 && (
-              <span className="text-xs font-medium text-[var(--muted)]">{unreadTotal} unread</span>
-            )}
-            <ConnectMenu channels={channels} />
+            {unreadTotal > 0 && <span className="text-xs font-medium text-[var(--muted)]">{unreadTotal} unread</span>}
+            <ConnectMenu channels={channels} onManage={onManage} />
           </div>
         </div>
+
+        {pages && pages.length > 1 && onPage && <PagePicker pages={pages} pageId={pageId ?? null} onPage={onPage} />}
 
         <label className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 transition focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-soft)]">
           <Search className="size-4 text-[var(--muted)]" />
@@ -54,14 +174,20 @@ export const ConversationList = forwardRef<HTMLInputElement, Props>(function Con
             value={query}
             onChange={(e) => onQuery(e.target.value)}
             placeholder="Search conversations"
-            className="w-full bg-transparent text-sm outline-none placeholder:text-[var(--muted)]"
+            className="w-full bg-transparent text-base outline-none placeholder:text-[var(--muted)] md:text-sm"
           />
           {query ? (
-            <button onClick={() => onQuery('')} aria-label="Clear search" className="text-[var(--muted)] hover:text-[var(--text)]">
+            <button
+              onClick={() => onQuery('')}
+              aria-label="Clear search"
+              className="text-[var(--muted)] hover:text-[var(--text)]"
+            >
               <X className="size-3.5" />
             </button>
           ) : (
-            <kbd className="rounded-md border border-[var(--border)] px-1.5 font-mono text-[10px] text-[var(--muted)]">⌘K</kbd>
+            <kbd className="hidden rounded-md border md:inline border-[var(--border)] px-1.5 font-mono text-[10px] text-[var(--muted)]">
+              ⌘K
+            </kbd>
           )}
         </label>
 

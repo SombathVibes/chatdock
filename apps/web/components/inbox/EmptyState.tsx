@@ -24,7 +24,7 @@ export function EmptyState({ channels }: { channels: Channel[] }) {
 
   if (channels.length) {
     return (
-      <div className="chat-pattern flex flex-1 items-center justify-center p-8">
+      <div className="chat-pattern hidden flex-1 md:flex items-center justify-center p-8">
         <div className="max-w-sm text-center">
           <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[var(--surface)] text-[var(--accent)] shadow-sm ring-1 ring-[var(--border)]">
             <MessagesSquare className="size-6" strokeWidth={1.8} />
@@ -49,7 +49,7 @@ export function EmptyState({ channels }: { channels: Channel[] }) {
   const tg = CHANNEL_META.telegram;
   const fb = CHANNEL_META.facebook;
   return (
-    <div className="chat-pattern flex flex-1 items-center justify-center overflow-y-auto p-8">
+    <div className="chat-pattern hidden flex-1 md:flex items-center justify-center overflow-y-auto p-8">
       <div className="w-full max-w-lg">
         <h2 className="text-2xl font-semibold tracking-tight">Connect your first channel</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">Messages appear here the moment they arrive.</p>

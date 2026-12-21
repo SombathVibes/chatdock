@@ -102,7 +102,12 @@ export function MediaFrame({
   return (
     <div
       className={`relative overflow-hidden bg-[var(--surface-2)] ${radius} ${size ? '' : 'skeleton'} ${flush ? 'w-full' : 'shadow-sm'}`}
-      style={{ width: flush ? undefined : box.width, minWidth: flush ? box.width : undefined, height: box.height, maxWidth: '100%' }}
+      style={{
+        width: flush ? undefined : box.width,
+        minWidth: flush ? `min(${box.width}px, 100%)` : undefined,
+        aspectRatio: `${box.width} / ${box.height}`,
+        maxWidth: '100%',
+      }}
     >
       {kind === 'photo' ? (
         <>

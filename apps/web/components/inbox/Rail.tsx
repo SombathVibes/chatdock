@@ -1,6 +1,6 @@
 'use client';
 
-import { Inbox as InboxIcon, Moon, Sun } from 'lucide-react';
+import { Cable, Inbox as InboxIcon, Moon, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ChannelType, Me } from '@/lib/api';
 import { CHANNEL_META } from './Avatar';
@@ -32,7 +32,7 @@ function RailButton({
           : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
       }`}
     >
-      {active && <span className="absolute -left-3 h-5 w-1 rounded-r-full bg-[var(--accent)]" />}
+      {active && <span className="absolute -left-3 hidden h-5 w-1 rounded-r-full bg-[var(--accent)] md:block" />}
       {children}
       {!!badge && (
         <span className="absolute -top-0.5 -right-0.5 min-w-[18px] rounded-full bg-rose-500 px-1 text-center text-[10px] leading-[18px] font-semibold text-white ring-2 ring-[var(--surface)]">
@@ -51,7 +51,16 @@ export function Rail({
   me,
   onTeam,
   onLogout,
+  hidden,
+  channelsOpen,
+  onChannels,
 }: {
+  /** The Channels page is showing. */
+  channelsOpen?: boolean;
+  /** Owners and admins: open the Channels page. */
+  onChannels?: () => void;
+  /** Hidden on phones while a chat is open. */
+  hidden?: boolean;
   me: Me;
   onTeam: () => void;
   onLogout: () => void;
@@ -71,35 +80,51 @@ export function Rail({
   }
 
   return (
-    <nav className="flex w-[72px] shrink-0 flex-col items-center gap-2 border-r border-[var(--border)] bg-[var(--surface)] py-4">
-      <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-sm font-bold tracking-tight text-white shadow-lg shadow-violet-500/25">
+    <nav
+      className={`${hidden ? 'hidden md:flex' : 'flex'} order-last shrink-0 items-center justify-around gap-1 border-t border-[var(--border)] bg-[var(--surface)] px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),6px)] md:order-none md:w-[72px] md:flex-col md:justify-start md:gap-2 md:border-t-0 md:border-r md:px-0 md:py-4`}
+    >
+      <div className="mb-3 hidden size-10 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-sm font-bold tracking-tight text-white shadow-lg shadow-violet-500/25 md:flex">
         DL
       </div>
 
-      <RailButton label="All inboxes" active={source === 'all'} badge={unread.all} onClick={() => onSource('all')}>
+      <RailButton
+        label="All inboxes"
+        active={!channelsOpen && source === 'all'}
+        badge={unread.all}
+        onClick={() => onSource('all')}
+      >
         <InboxIcon className="size-5" strokeWidth={1.8} />
       </RailButton>
       {(Object.keys(CHANNEL_META) as ChannelType[]).map((type) => {
         const { label, Mark } = CHANNEL_META[type];
         return (
-          <RailButton key={type} label={label} active={source === type} badge={unread[type]} onClick={() => onSource(type)}>
+          <RailButton
+            key={type}
+            label={label}
+            active={!channelsOpen && source === type}
+            badge={unread[type]}
+            onClick={() => onSource(type)}
+          >
             <Mark className="size-5" />
           </RailButton>
         );
       })}
+      {onChannels && (
+        <RailButton label="Channels: manage Pages and groups" active={channelsOpen} onClick={onChannels}>
+          <Cable className="size-5" strokeWidth={1.8} />
+        </RailButton>
+      )}
 
-      <div className="mt-auto flex flex-col items-center gap-2">
+      <div className="contents md:mt-auto md:flex md:flex-col md:items-center md:gap-2">
         <RailButton label={dark ? 'Light mode' : 'Dark mode'} onClick={toggleTheme}>
           {dark ? <Sun className="size-5" strokeWidth={1.8} /> : <Moon className="size-5" strokeWidth={1.8} />}
         </RailButton>
         <div
           title={connected ? 'Live: receiving messages in real time' : 'Reconnecting…'}
-          className="my-1 flex items-center justify-center"
+          className="my-1 hidden items-center justify-center md:flex"
         >
           <span className="relative flex size-2.5">
-            {connected && (
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-            )}
+            {connected && <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />}
             <span className={`relative inline-flex size-2.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
           </span>
         </div>
