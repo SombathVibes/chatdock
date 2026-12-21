@@ -1,0 +1,14 @@
+{
+  "name": "dl-chat",
+  "private": true,
+  "scripts": {
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:push": "pnpm --filter api db:push",
+    "db:studio": "pnpm --filter api db:studio",
+    "dev": "pnpm --parallel --filter api --filter web dev",
+    "build": "pnpm --filter api build && pnpm --filter web build",
+    "create-owner": "pnpm --filter api create-owner"
+  },
+  "packageManager": "pnpm@10.20.0"
+}

@@ -1,0 +1,110 @@
+'use client';
+
+import { Inbox as InboxIcon, Moon, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { ChannelType, Me } from '@/lib/api';
+import { CHANNEL_META } from './Avatar';
+import { UserMenu } from './UserMenu';
+
+export type Source = 'all' | ChannelType;
+
+function RailButton({
+  active,
+  label,
+  badge,
+  onClick,
+  children,
+}: {
+  active?: boolean;
+  label: string;
+  badge?: number;
+  onClick?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={`group relative flex size-11 items-center justify-center rounded-xl transition-all ${
+        active
+          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+          : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+      }`}
+    >
+      {active && <span className="absolute -left-3 h-5 w-1 rounded-r-full bg-[var(--accent)]" />}
+      {children}
+      {!!badge && (
+        <span className="absolute -top-0.5 -right-0.5 min-w-[18px] rounded-full bg-rose-500 px-1 text-center text-[10px] leading-[18px] font-semibold text-white ring-2 ring-[var(--surface)]">
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
+export function Rail({
+  source,
+  onSource,
+  unread,
+  connected,
+  me,
+  onTeam,
+  onLogout,
+}: {
+  me: Me;
+  onTeam: () => void;
+  onLogout: () => void;
+  source: Source;
+  onSource: (s: Source) => void;
+  unread: Record<Source, number>;
+  connected: boolean;
+}) {
+  const [dark, setDark] = useState(false);
+  useEffect(() => setDark(document.documentElement.classList.contains('dark')), []);
+
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle('dark', next);
+    localStorage.setItem('theme', next ? 'dark' : 'light');
+  }
+
+  return (
+    <nav className="flex w-[72px] shrink-0 flex-col items-center gap-2 border-r border-[var(--border)] bg-[var(--surface)] py-4">
+      <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-sm font-bold tracking-tight text-white shadow-lg shadow-violet-500/25">
+        DL
+      </div>
+
+      <RailButton label="All inboxes" active={source === 'all'} badge={unread.all} onClick={() => onSource('all')}>
+        <InboxIcon className="size-5" strokeWidth={1.8} />
+      </RailButton>
+      {(Object.keys(CHANNEL_META) as ChannelType[]).map((type) => {
+        const { label, Mark } = CHANNEL_META[type];
+        return (
+          <RailButton key={type} label={label} active={source === type} badge={unread[type]} onClick={() => onSource(type)}>
+            <Mark className="size-5" />
+          </RailButton>
+        );
+      })}
+
+      <div className="mt-auto flex flex-col items-center gap-2">
+        <RailButton label={dark ? 'Light mode' : 'Dark mode'} onClick={toggleTheme}>
+          {dark ? <Sun className="size-5" strokeWidth={1.8} /> : <Moon className="size-5" strokeWidth={1.8} />}
+        </RailButton>
+        <div
+          title={connected ? 'Live: receiving messages in real time' : 'Reconnecting…'}
+          className="my-1 flex items-center justify-center"
+        >
+          <span className="relative flex size-2.5">
+            {connected && (
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+            )}
+            <span className={`relative inline-flex size-2.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
+          </span>
+        </div>
+        <UserMenu me={me} onTeam={onTeam} onLogout={onLogout} />
+      </div>
+    </nav>
+  );
+}

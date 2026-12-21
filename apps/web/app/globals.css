@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --color-telegram: #229ed9;
+  --color-facebook: #0866ff;
+
+  --animate-in: fade-up 0.18s ease-out;
+  --animate-shimmer: shimmer 1.4s infinite linear;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+}
+
+/* Semantic surface colors, switched by the .dark class on <html>. */
+:root {
+  --bg: #f6f6f7;
+  --surface: #ffffff;
+  --surface-2: #fafafa;
+  --border: #ececee;
+  --text: #18181b;
+  --muted: #71717a;
+  --chat-bg: #f4f4f6;
+  --bubble-in: #ffffff;
+  --accent: #6d5dfc;
+  --accent-2: #8b5cf6;
+  --accent-soft: #efedff;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #09090b;
+  --surface: #111113;
+  --surface-2: #161619;
+  --border: #232327;
+  --text: #f4f4f5;
+  --muted: #8b8b94;
+  --chat-bg: #0c0c0e;
+  --bubble-in: #1c1c20;
+  --accent: #7c6dff;
+  --accent-2: #a78bfa;
+  --accent-soft: #1f1b3a;
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* Quiet scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted) 35%, transparent) transparent;
+}
+
+.chat-pattern {
+  background-color: var(--chat-bg);
+  background-image: radial-gradient(
+    color-mix(in oklab, var(--muted) 14%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--muted) 10%, transparent) 25%,
+    color-mix(in oklab, var(--muted) 20%, transparent) 50%,
+    color-mix(in oklab, var(--muted) 10%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}

@@ -1,0 +1,7 @@
+packages:
+  - apps/*
+onlyBuiltDependencies:
+  - "@nestjs/core"
+  - esbuild
+  - sharp
+  - "@swc/core"
