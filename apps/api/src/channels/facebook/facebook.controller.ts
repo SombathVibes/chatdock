@@ -17,6 +17,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Public, Roles } from '../../auth/auth.decorators.js';
+import { isServerless } from '../../common/background.js';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { FacebookService } from './facebook.service.js';
 import type { WebhookBody } from './facebook.types.js';
@@ -55,7 +56,7 @@ export class FacebookController {
   @Post('webhooks/facebook')
   @HttpCode(200)
   @RouteConfig({ rateLimit: { max: 1200, timeWindow: '1 minute' } })
-  receive(
+  async receive(
     @Req() req: RawBodyRequest<FastifyRequest>,
     @Headers('x-hub-signature-256') signature: string | undefined,
     @Body() body: WebhookBody,
@@ -68,7 +69,9 @@ export class FacebookController {
     }
     const events = body.entry?.reduce((n, e) => n + (e.messaging?.length ?? 0), 0) ?? 0;
     this.logger.log(`Webhook received: ${body.object ?? '?'} with ${events} event(s)`);
-    void this.facebook.handleWebhook(body);
+    const work = this.facebook.handleWebhook(body);
+    // On Vercel the function may stop after answering, so finish first (Facebook waits up to 20 s).
+    if (isServerless()) await work;
     return 'EVENT_RECEIVED';
   }
 
@@ -88,7 +91,7 @@ export class FacebookController {
   /** "Connect Facebook Pages" button: opens Facebook's login window. */
   @Roles('owner', 'admin')
   @Get('channels/facebook/connect')
-  connect(@Res() reply: FastifyReply) {
+  async connect(@Res() reply: FastifyReply) {
     const status = this.facebook.status();
     if (!status.loginReady) {
       return this.back(reply, { facebook: 'error', message: 'Facebook is not set up on the server yet (see docs/facebook-setup.md).' });

@@ -20,7 +20,7 @@ function Kbd({ children }: { children: React.ReactNode }) {
 
 export function EmptyState({ channels }: { channels: Channel[] }) {
   const hasTelegram = channels.some((c) => c.type === 'telegram');
-  const telegram = channels.filter((c) => c.type === 'telegram');
+  const telegram = channels.filter((c) => c.type === 'telegram' && !c.business);
 
   if (channels.length) {
     return (

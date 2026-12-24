@@ -1,3 +1,6 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { Readable } from 'node:stream';
+import type { ReadableStream } from 'node:stream/web';
 import {
   Injectable,
   Logger,
@@ -5,13 +8,36 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { Bot, GrammyError, InputFile, type Context } from 'grammy';
-import type { Message } from 'grammy/types';
+import type { Message, Update } from 'grammy/types';
+import { isServerless } from '../../common/background.js';
 import type { MessageMeta, MessageType } from '../../db/schema.js';
 import { InboxService } from '../../inbox/inbox.service.js';
+import { TelegramBusiness } from './telegram-business.js';
+
+/** Where to send. With `connectionId` the message goes out as the connected personal account. */
+export interface TelegramTarget {
+  chatId: string;
+  connectionId?: string;
+}
+
+/** Telegram's own notices, including login codes: never copy these into a team inbox. */
+const TELEGRAM_SERVICE_CHAT = 777000;
+
+const API_ROOT = () => process.env.TELEGRAM_API_URL?.trim() || 'https://api.telegram.org';
+
+/** Made from the bot token, so there is no extra setting (scripts/telegram-webhook.mjs makes the same). */
+function webhookSecret(token: string) {
+  return createHmac('sha256', token).update('dl-chat telegram webhook').digest('hex');
+}
+
+function via(to: TelegramTarget) {
+  return to.connectionId ? { business_connection_id: to.connectionId } : {};
+}
 
 /**
  * Telegram bot channel. Uses long polling, so it works on localhost with no
- * public URL. In groups, the bot needs privacy mode OFF (@BotFather → /setprivacy)
+ * public URL. On Vercel nothing can keep running, so Telegram calls our webhook instead
+ * (POST /api/webhooks/telegram; turned on with scripts/telegram-webhook.mjs). In groups, the bot needs privacy mode OFF (@BotFather → /setprivacy)
  * to see every message.
  */
 @Injectable()
@@ -25,20 +51,57 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   /** Groups the bot was told to leave (kept in the channel's config, so they stay hidden after restarts). */
   private readonly left = new Set<string>();
 
-  constructor(private readonly inbox: InboxService) {}
+  /** Personal accounts connected to the bot. */
+  readonly business: TelegramBusiness;
+
+  constructor(private readonly inbox: InboxService) {
+    this.business = new TelegramBusiness(inbox, this.logger);
+  }
 
   get enabled() {
     return Boolean(this.bot && this.channelId);
   }
 
   async onApplicationBootstrap() {
+    await this.connect();
+  }
+
+  /** On Vercel several copies of the API run: pick up what another copy changed. */
+  async sync() {
+    if (!isServerless()) return;
+    if (!this.bot) return this.connect();
+    await Promise.all([this.loadLeft(), this.business.load(this.botId!)]);
+  }
+
+  private async loadLeft() {
+    const saved = (await this.inbox.channelsOfType('telegram')).find((c) => c.id === this.channelId);
+    this.left.clear();
+    for (const id of (saved?.config.leftGroups as string[] | undefined) ?? []) this.left.add(id);
+  }
+
+  /** Is this webhook call really from Telegram? */
+  checkWebhookSecret(given: string | undefined) {
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    if (!token || !given) return false;
+    const digest = (s: string) => createHash('sha256').update(s).digest();
+    return timingSafeEqual(digest(given), digest(webhookSecret(token)));
+  }
+
+  /** An update delivered to the webhook. Throws when it could not be saved, so Telegram sends it again. */
+  async handleWebhook(update: Update) {
+    await this.sync();
+    if (!this.bot) throw new Error('The Telegram bot is not running.');
+    await this.bot.handleUpdate(update);
+  }
+
+  private async connect() {
     this.token = process.env.TELEGRAM_BOT_TOKEN?.trim();
     if (!this.token) {
       this.logger.warn('TELEGRAM_BOT_TOKEN is empty: Telegram channel disabled.');
       return;
     }
 
-    const bot = new Bot(this.token);
+    const bot = new Bot(this.token, { client: { apiRoot: API_ROOT() } });
     try {
       await bot.init();
     } catch (err) {
@@ -52,11 +115,10 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       name: `@${me.username}`,
     });
     this.channelId = channel.id;
-    const saved = (await this.inbox.channelsOfType('telegram')).find((c) => c.id === channel.id);
-    for (const id of (saved?.config.leftGroups as string[] | undefined) ?? []) this.left.add(id);
+    await this.loadLeft();
     this.botId = me.id;
     this.botUsername = me.username;
-    this.bot = bot;
+    await this.business.load(me.id);
 
     if (!me.can_read_all_group_messages) {
       this.logger.warn(
@@ -66,15 +128,89 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     }
 
     bot.on('message', (ctx) => this.handleMessage(ctx));
+    bot.on('business_connection', (ctx) => this.business.update(ctx.businessConnection, me.id));
+    bot.on('business_message', (ctx) => this.handleBusinessMessage(ctx.businessMessage));
     bot.catch((err) => this.logger.error(`Telegram update failed: ${err.message}`, err.stack));
+
+    this.bot = bot;
+
+    if (isServerless()) return;
+    // Polling would switch the webhook off and take the messages away from the online copy.
+    const hook = await bot.api.getWebhookInfo().catch(() => null);
+    if (hook?.url) {
+      this.logger.warn(
+        `@${me.username} sends its messages to ${new URL(hook.url).host}, so this copy does not receive them. ` +
+          'To test on this computer, use another bot or run: node scripts/telegram-webhook.mjs off',
+      );
+      return;
+    }
 
     // Don't await: start() resolves only when polling stops.
     void bot
       .start({
-        allowed_updates: ['message'],
+        allowed_updates: ['message', 'business_connection', 'business_message'],
         onStart: () => this.logger.log(`Telegram bot @${me.username} is polling for messages`),
       })
       .catch((err: Error) => this.logger.error(`Telegram polling stopped: ${err.message}`));
+
+    void this.refreshBusiness(bot, me.id);
+  }
+
+  /** Connections may have changed while the API was off for more than a day (Telegram drops older updates). */
+  private async refreshBusiness(bot: Bot, botId: number) {
+    for (const account of this.business.list()) {
+      if (account.status === 'removed') continue;
+      try {
+        const conn = await bot.api.getBusinessConnection(account.connectionId);
+        if (conn.is_enabled !== account.enabled || Boolean(conn.rights?.can_reply) !== account.canReply) {
+          await this.business.update(conn, botId);
+        }
+      } catch (err) {
+        this.logger.warn(`Could not check a connected Telegram account: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  /** A message in a private chat of a connected personal account. */
+  private async handleBusinessMessage(msg: Message) {
+    if (!this.bot || !this.botId || !msg.business_connection_id) return;
+    if (msg.chat.type !== 'private' || msg.chat.id === TELEGRAM_SERVICE_CHAT) return;
+
+    const account =
+      this.business.byConnection(msg.business_connection_id) ??
+      // Connected while we were off: ask Telegram whose account this is.
+      (await this.business.update(await this.bot.api.getBusinessConnection(msg.business_connection_id), this.botId));
+    if (account.status !== 'approved') return;
+    // Our own reply coming back; it is saved when it is sent.
+    if (msg.sender_business_bot?.id === this.botId) return;
+
+    // The owner answering from their own phone shows as our side's message.
+    const out = msg.from?.id === account.ownerId;
+    const { type, text, mediaRef, meta } = describe(msg, this.botId);
+    if (meta?.stickerSet) await this.inbox.rememberStickerSet(meta.stickerSet);
+    // No place-name lookup here: Telegram's terms keep these private messages away from other services.
+
+    await this.inbox.ingestIncoming({
+      channelId: account.channelId,
+      direction: out ? 'out' : 'in',
+      conversation: {
+        externalId: String(msg.chat.id),
+        type: 'private',
+        title: personName(msg.chat) || String(msg.chat.id),
+      },
+      contact:
+        msg.from && !out
+          ? { externalId: String(msg.from.id), name: personName(msg.from), username: msg.from.username ?? null }
+          : undefined,
+      message: { externalId: String(msg.message_id), type, text, mediaRef, meta, sentAt: new Date(msg.date * 1000) },
+    });
+  }
+
+  /** Is "Secretary Mode" on in @BotFather, so people can connect their account? */
+  async businessModeOn() {
+    if (!this.bot) return false;
+    const me = await this.bot.api.getMe().catch(() => this.bot!.botInfo);
+    return Boolean(me.can_connect_to_business);
   }
 
   /** For the Channels page. */
@@ -151,7 +287,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       }
     }
 
-    if (meta?.stickerSet) void this.inbox.rememberStickerSet(meta.stickerSet);
+    if (meta?.stickerSet) await this.inbox.rememberStickerSet(meta.stickerSet);
 
     await this.inbox.ingestIncoming({
       channelId: this.channelId,
@@ -178,16 +314,19 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     });
   }
 
-  async sendText(chatId: string, text: string) {
+  async sendText(to: TelegramTarget, text: string) {
     if (!this.bot) throw new Error('Telegram channel is not configured');
-    const sent = await this.bot.api.sendMessage(chatId, text);
+    const sent = await this.bot.api.sendMessage(to.chatId, text, via(to));
     return { externalId: String(sent.message_id), sentAt: new Date(sent.date * 1000) };
   }
 
   /** Send an OGG/Opus voice message. Returns the Telegram file_id so the inbox can play it back. */
-  async sendVoice(chatId: string, ogg: Buffer, duration?: number) {
+  async sendVoice(to: TelegramTarget, ogg: Buffer, duration?: number) {
     if (!this.bot) throw new Error('Telegram channel is not configured');
-    const sent = await this.bot.api.sendVoice(chatId, new InputFile(ogg, 'voice.ogg'), duration ? { duration } : {});
+    const sent = await this.bot.api.sendVoice(to.chatId, new InputFile(ogg, 'voice.ogg'), {
+      ...via(to),
+      ...(duration ? { duration } : {}),
+    });
     return {
       externalId: String(sent.message_id),
       sentAt: new Date(sent.date * 1000),
@@ -199,10 +338,11 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
    * Send a photo, video, GIF, audio file or document. Telegram limits bot uploads to 50 MB
    * (photos 10 MB). Returns what the inbox needs to show it.
    */
-  async sendMedia(chatId: string, file: Buffer, fileName: string, mime: string, caption?: string) {
+  async sendMedia(to: TelegramTarget, file: Buffer, fileName: string, mime: string, caption?: string) {
     if (!this.bot) throw new Error('Telegram channel is not configured');
     const input = new InputFile(file, fileName);
-    const opts = caption ? { caption } : {};
+    const { chatId } = to;
+    const opts = { ...via(to), ...(caption ? { caption } : {}) };
     const api = this.bot.api;
     const isPhoto = /^image\/(jpeg|png|webp)$/.test(mime) && file.length <= 10 * 1024 * 1024;
 
@@ -235,9 +375,9 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     return { externalId: String(sent.message_id), sentAt: new Date(sent.date * 1000), type, mediaRef, meta };
   }
 
-  async sendSticker(chatId: string, fileId: string) {
+  async sendSticker(to: TelegramTarget, fileId: string) {
     if (!this.bot) throw new Error('Telegram channel is not configured');
-    const sent = await this.bot.api.sendSticker(chatId, fileId);
+    const sent = await this.bot.api.sendSticker(to.chatId, fileId, via(to));
     const s = sent.sticker;
     return {
       externalId: String(sent.message_id),
@@ -261,6 +401,13 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   private fileCacheBytes = 0;
   private static readonly FILE_CACHE_MAX = 100 * 1024 * 1024;
 
+  /** Pass a file through without keeping it: Vercel limits whole responses to 4.5 MB, but not streams. */
+  async streamFile(fileId: string, range?: string) {
+    const { res, contentType } = await this.openFile(fileId, range);
+    if (!res.body) throw new Error('File is empty');
+    return { status: res.status, headers: res.headers, contentType, body: Readable.fromWeb(res.body as ReadableStream) };
+  }
+
   /** Download a file by file_id (used by the media proxy). */
   async downloadFile(fileId: string) {
     const cached = this.fileCache.get(fileId);
@@ -282,13 +429,18 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   }
 
   private async fetchFile(fileId: string) {
+    const { res, contentType } = await this.openFile(fileId);
+    return { body: Buffer.from(await res.arrayBuffer()), contentType };
+  }
+
+  private async openFile(fileId: string, range?: string) {
     if (!this.bot || !this.token) throw new Error('Telegram channel is not configured');
     const file = await this.bot.api.getFile(fileId);
     if (!file.file_path) throw new Error('File is not available');
-    const res = await fetch(`https://api.telegram.org/file/bot${this.token}/${file.file_path}`);
+    const res = await fetch(`${API_ROOT()}/file/bot${this.token}/${file.file_path}`, range ? { headers: { Range: range } } : {});
     if (!res.ok) throw new Error(`Telegram file download failed: ${res.status}`);
     return {
-      body: Buffer.from(await res.arrayBuffer()),
+      res,
       // Telegram's file server often says "application/octet-stream"; browsers need the
       // real type to play audio/video inline, so derive it from the file extension.
       contentType: contentTypeFor(file.file_path) ?? res.headers.get('content-type') ?? 'application/octet-stream',
@@ -296,7 +448,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   }
 }
 
-function personName(u: { first_name: string; last_name?: string }) {
+function personName(u: { first_name?: string; last_name?: string }) {
   return [u.first_name, u.last_name].filter(Boolean).join(' ');
 }
 

@@ -76,6 +76,8 @@ the same domain, and set `HOST`, `WEB_ORIGIN` and `TRUST_PROXY` in `apps/api/.en
 4. Restart `pnpm dev`. The log should say `Telegram bot @yourbot is polling for messages`.
 5. Add the bot to a group (or send it a private message) and write something. It appears in the inbox instantly; replies you send go back to Telegram as the bot.
 
+To answer from your own Telegram account instead of the bot, see [docs/telegram-personal-account.md](docs/telegram-personal-account.md).
+
 If you added the bot to a group **before** disabling privacy mode, remove it and add it again.
 
 No public URL is needed: long polling works from localhost.
@@ -104,7 +106,7 @@ Socket.IO events: `message:new` `{ conversation, message }`, `conversation:read`
 
 ## Next steps
 
-- Facebook Pages: Meta app + webhook (via ngrok locally), `channels.type = 'facebook'`
+- Facebook Pages: Meta App Review, so anyone can message them (setup: `docs/facebook-setup.md`)
 - Assign conversations to team members
 - Send photos/files, quick replies, search
 - Encrypt channel secrets, queue outgoing messages (Redis/BullMQ)

@@ -16,12 +16,14 @@ import {
 } from '../db/schema.js';
 import { InboxGateway } from './inbox.gateway.js';
 
+const isBusiness = sql<boolean>`(${channels.type} = 'telegram' and ${channels.externalId} like 'biz:%')`;
+
 export interface IncomingMessage {
   channelId: string;
   /** 'out' for a reply the account sent outside the inbox (e.g. from Meta Business Suite). */
   direction?: MessageDirection;
   conversation: { externalId: string; type: ConversationType; title: string };
-  contact?: { externalId: string; name: string; username?: string | null };
+  contact?: { externalId: string; name: string; username?: string | null; avatarUrl?: string | null };
   message: {
     externalId: string;
     type: MessageType;
@@ -128,6 +130,20 @@ export class InboxService {
       .orderBy(sql`${conversations.lastMessageAt} desc nulls last`);
   }
 
+  /** Tell open inboxes to reload their channel list. */
+  notifyChannelsChanged() {
+    this.gateway.emit('channels:changed', {});
+  }
+
+  /** What we saved about a person on a channel. */
+  async contactOf(channelId: string, externalId: string) {
+    const [row] = await this.db
+      .select({ name: contacts.name, avatarUrl: contacts.avatarUrl })
+      .from(contacts)
+      .where(and(eq(contacts.channelId, channelId), eq(contacts.externalId, externalId)));
+    return row ?? null;
+  }
+
   async conversationById(id: string) {
     const [row] = await this.db.select().from(conversations).where(eq(conversations.id, id));
     return row ?? null;
@@ -140,8 +156,15 @@ export class InboxService {
         type: channels.type,
         name: channels.name,
         externalId: channels.externalId,
+        /** A personal Telegram account rather than the bot itself. */
+        business: isBusiness,
       })
       .from(channels)
+      // Personal accounts nobody approved are only shown on the Channels page.
+      .where(
+        sql`(not ${isBusiness} or ${channels.config}->'business'->>'status' = 'approved'
+          or exists (select 1 from conversations c where c.channel_id = ${channels.id}))`,
+      )
       .orderBy(asc(channels.createdAt));
   }
 
@@ -156,7 +179,11 @@ export class InboxService {
         .values({ channelId, ...input.contact })
         .onConflictDoUpdate({
           target: [contacts.channelId, contacts.externalId],
-          set: { name: input.contact.name, username: input.contact.username ?? null },
+          set: {
+            name: input.contact.name,
+            username: input.contact.username ?? null,
+            ...(input.contact.avatarUrl ? { avatarUrl: input.contact.avatarUrl } : {}),
+          },
         })
         .returning({ id: contacts.id });
       contactId = contact.id;
@@ -262,14 +289,25 @@ export class InboxService {
         lastMessageAt: conversations.lastMessageAt,
         lastMessagePreview: conversations.lastMessagePreview,
         unreadCount: conversations.unreadCount,
+        /** The person's photo, in a private chat. */
+        avatarRef: contacts.avatarUrl,
         channel: {
           id: channels.id,
           type: channels.type,
           name: channels.name,
+          business: isBusiness,
         },
       })
       .from(conversations)
-      .innerJoin(channels, eq(channels.id, conversations.channelId));
+      .innerJoin(channels, eq(channels.id, conversations.channelId))
+      .leftJoin(
+        contacts,
+        and(
+          eq(conversations.type, 'private'),
+          eq(contacts.channelId, conversations.channelId),
+          eq(contacts.externalId, conversations.externalId),
+        ),
+      );
   }
 
   /** Prepared statements: Postgres parses and plans these once per connection. */

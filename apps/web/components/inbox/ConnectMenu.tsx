@@ -153,7 +153,7 @@ function FacebookSection({ channels, onManage }: { channels: Channel[]; onManage
 export function ConnectMenu({ channels, onManage }: { channels: Channel[]; onManage?: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const telegram = channels.filter((c) => c.type === 'telegram');
+  const telegram = channels.filter((c) => c.type === 'telegram' && !c.business);
 
   useEffect(() => {
     if (!open) return;

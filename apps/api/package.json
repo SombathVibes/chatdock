@@ -21,8 +21,10 @@
     "@nestjs/platform-socket.io": "^12.7.3",
     "@nestjs/websockets": "^12.7.3",
     "@node-rs/argon2": "^2.2.2",
+    "@vercel/functions": "^4.0.8",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.10",
+    "ffmpeg-static": "^5.3.0",
     "grammy": "^1.48.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
@@ -36,6 +38,7 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
     "typescript": "5.9.3"
   }
 }

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "chatdock-edge",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  // Live updates: one small object holds every open inbox's connection.
+  "durable_objects": { "bindings": [{ "name": "LIVE", "class_name": "Live" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Live"] }],
+  // Photos, voice and files. No id: wrangler creates the store on the first deploy.
+  "kv_namespaces": [{ "binding": "FILES" }]
+}

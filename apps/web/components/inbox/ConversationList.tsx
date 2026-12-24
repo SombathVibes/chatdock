@@ -4,7 +4,7 @@ import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import type { Channel, Conversation } from '@/lib/api';
 import { listTime } from '@/lib/format';
-import { Avatar, FacebookMark } from './Avatar';
+import { Avatar, FacebookMark, TelegramMark } from './Avatar';
 import { ConnectMenu } from './ConnectMenu';
 
 export type Tab = 'all' | 'unread' | 'group' | 'private';
@@ -30,10 +30,11 @@ interface Props {
   unreadTotal: number;
   /** Hidden on phones while a chat is open. */
   hidden?: boolean;
-  /** Facebook view: pick one Page (shown when there are two or more). */
+  /** Facebook view: pick one Page. Telegram view: the bot or a personal account. Shown when there are two or more. */
   pages?: PageOption[];
   pageId?: string | null;
   onPage?: (id: string | null) => void;
+  pageKind?: 'facebook' | 'telegram';
   onManage?: () => void;
 }
 
@@ -43,12 +44,14 @@ export interface PageOption {
   unread: number;
 }
 
-/** "All Pages ▾": show only one Facebook Page's chats. */
+/** "All Pages ▾": show only one Facebook Page's (or Telegram account's) chats. */
 function PagePicker({
   pages,
   pageId,
   onPage,
+  kind,
 }: {
+  kind: 'facebook' | 'telegram';
   pages: PageOption[];
   pageId: string | null;
   onPage: (id: string | null) => void;
@@ -57,6 +60,7 @@ function PagePicker({
   const [q, setQ] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   const current = pages.find((p) => p.id === pageId);
+  const all = kind === 'facebook' ? 'All Pages' : 'All accounts';
 
   useEffect(() => {
     if (!open) return;
@@ -90,8 +94,12 @@ function PagePicker({
         aria-expanded={open}
         className="flex w-full items-center gap-2 rounded-xl border border-[var(--border)] px-3 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--surface-2)]"
       >
-        <FacebookMark className="size-3.5 shrink-0 text-facebook" />
-        <span className="min-w-0 flex-1 truncate">{current ? current.name : `All Pages (${pages.length})`}</span>
+        {kind === 'facebook' ? (
+          <FacebookMark className="size-3.5 shrink-0 text-facebook" />
+        ) : (
+          <TelegramMark className="size-3.5 shrink-0 text-telegram" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{current ? current.name : `${all} (${pages.length})`}</span>
         <ChevronDown className={`size-4 shrink-0 text-[var(--muted)] transition ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
@@ -101,14 +109,14 @@ function PagePicker({
               autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Find a Page"
+              placeholder={kind === 'facebook' ? 'Find a Page' : 'Find an account'}
               className="mb-1 w-full rounded-lg bg-[var(--surface-2)] px-2.5 py-1.5 text-base outline-none placeholder:text-[var(--muted)] md:text-[13px]"
             />
           )}
           <div className="max-h-72 overflow-y-auto">
             {!q && (
               <button onClick={() => pick(null)} className={item}>
-                <span className="flex-1 font-medium">All Pages</span>
+                <span className="flex-1 font-medium">{all}</span>
                 {!pageId && <Check className="size-4 text-[var(--accent)]" />}
               </button>
             )}
@@ -123,7 +131,7 @@ function PagePicker({
                 {pageId === p.id && <Check className="size-4 text-[var(--accent)]" />}
               </button>
             ))}
-            {shown.length === 0 && <p className="px-2 py-3 text-center text-xs text-[var(--muted)]">No Page matches.</p>}
+            {shown.length === 0 && <p className="px-2 py-3 text-center text-xs text-[var(--muted)]">Nothing matches.</p>}
           </div>
         </div>
       )}
@@ -148,6 +156,7 @@ export const ConversationList = forwardRef<HTMLInputElement, Props>(function Con
     pages,
     pageId,
     onPage,
+    pageKind,
     onManage,
   },
   searchRef,
@@ -165,7 +174,9 @@ export const ConversationList = forwardRef<HTMLInputElement, Props>(function Con
           </div>
         </div>
 
-        {pages && pages.length > 1 && onPage && <PagePicker pages={pages} pageId={pageId ?? null} onPage={onPage} />}
+        {pages && pages.length > 1 && onPage && (
+          <PagePicker kind={pageKind ?? 'facebook'} pages={pages} pageId={pageId ?? null} onPage={onPage} />
+        )}
 
         <label className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 transition focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-soft)]">
           <Search className="size-4 text-[var(--muted)]" />
@@ -232,7 +243,7 @@ export const ConversationList = forwardRef<HTMLInputElement, Props>(function Con
                     active ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--surface-2)]'
                   }`}
                 >
-                  <Avatar name={c.title} channel={c.channel.type} group={c.type === 'group'} />
+                  <Avatar name={c.title} channel={c.channel.type} group={c.type === 'group'} photo={c.avatarRef} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className={`truncate text-[14px] ${unread ? 'font-semibold' : 'font-medium'}`}>{c.title}</span>

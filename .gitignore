@@ -8,3 +8,6 @@ dist
 .env.*.local
 *.tsbuildinfo
 storage
+.wrangler
+.vercel
+.dev.vars

@@ -53,7 +53,7 @@ export function InfoPanel({
       </div>
 
       <div className="flex flex-col items-center px-6 pb-6 text-center">
-        <Avatar name={conversation.title} size="lg" group={conversation.type === 'group'} />
+        <Avatar name={conversation.title} size="lg" group={conversation.type === 'group'} photo={conversation.avatarRef} />
         <h3 className="mt-3 text-lg font-semibold tracking-tight">{conversation.title}</h3>
         <span className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-white ${meta.bg}`}>
           <meta.Mark className="size-3" />
@@ -81,7 +81,7 @@ export function InfoPanel({
           <ul className="space-y-0.5">
             {people.map((p) => (
               <li key={p.username ?? p.name} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
-                <Avatar name={p.name} size="xs" />
+                <Avatar name={p.name} size="xs" photo={conversation.avatarRef} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-medium">{p.name}</p>
                   {p.username && <p className="truncate text-[11px] text-[var(--muted)]">@{p.username}</p>}

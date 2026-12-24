@@ -1,4 +1,5 @@
-import type { ChannelType } from '@/lib/api';
+import { useState } from 'react';
+import { refUrl, type ChannelType } from '@/lib/api';
 import { gradientFor, initials } from '@/lib/format';
 
 export function TelegramMark({ className = 'size-3' }: { className?: string }) {
@@ -34,21 +35,30 @@ export function Avatar({
   size = 'md',
   channel,
   group,
+  photo,
 }: {
   name: string;
   size?: keyof typeof SIZES;
   channel?: ChannelType;
   group?: boolean;
+  /** Saved photo; the initials show while it loads or if it fails. */
+  photo?: string | null;
 }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const src = photo && photo !== failed ? refUrl(photo) : null;
   const meta = channel ? CHANNEL_META[channel] : null;
   return (
     <div className="relative shrink-0">
       <div
-        className={`${SIZES[size]} flex items-center justify-center bg-gradient-to-br font-semibold tracking-tight text-white shadow-sm ${gradientFor(name)} ${
+        className={`${SIZES[size]} relative flex items-center overflow-hidden justify-center bg-gradient-to-br font-semibold tracking-tight text-white shadow-sm ${gradientFor(name)} ${
           group ? 'rounded-[30%]' : 'rounded-full'
         }`}
       >
         {initials(name)}
+        {src && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt="" onError={() => setFailed(photo!)} className="absolute inset-0 size-full object-cover" />
+        )}
       </div>
       {meta && (
         <span

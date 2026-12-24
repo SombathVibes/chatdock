@@ -8,6 +8,7 @@ import type { Subscription } from 'rxjs';
 import type { Server, Socket } from 'socket.io';
 import { SESSION_COOKIE } from '../auth/auth.decorators.js';
 import { AuthService } from '../auth/auth.service.js';
+import { EdgeService } from '../edge/edge.service.js';
 
 const AUTHED = 'authed';
 
@@ -35,7 +36,10 @@ export class InboxGateway implements OnGatewayConnection, OnModuleInit, OnModule
   @WebSocketServer()
   server: Server;
 
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly edge: EdgeService,
+  ) {}
 
   async handleConnection(client: Socket) {
     const session = await this.auth
@@ -54,6 +58,7 @@ export class InboxGateway implements OnGatewayConnection, OnModuleInit, OnModule
   onModuleInit() {
     // Logout, password change or disabling an account closes that user's live connections.
     this.sub = this.auth.revoked$.subscribe(async ({ userId, tokenHash }) => {
+      if (this.edge.enabled) return this.edge.kick({ userId, tokenHash });
       if (!this.server) return;
       const sockets = await this.server.in(userId ? `user:${userId}` : AUTHED).fetchSockets();
       for (const s of sockets) {
@@ -70,6 +75,7 @@ export class InboxGateway implements OnGatewayConnection, OnModuleInit, OnModule
   }
 
   emit(event: string, payload: unknown) {
+    if (this.edge.enabled) return this.edge.emit(event, payload);
     this.server?.to(AUTHED).emit(event, payload);
   }
 }

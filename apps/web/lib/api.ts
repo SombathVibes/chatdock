@@ -9,6 +9,8 @@ export interface Channel {
   type: ChannelType;
   name: string;
   externalId: string;
+  /** A personal Telegram account rather than the bot itself. */
+  business: boolean;
 }
 
 export interface FacebookStatus {
@@ -16,7 +18,7 @@ export interface FacebookStatus {
   appIdSet: boolean;
   /** The "Connect Facebook Pages" button can be used. */
   loginReady: boolean;
-  pages: { id: string; name: string; source: 'login' | 'env' }[];
+  pages: { id: string; name: string }[];
 }
 
 export interface Conversation {
@@ -27,7 +29,9 @@ export interface Conversation {
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
   unreadCount: number;
-  channel: { id: string; type: ChannelType; name: string };
+  /** The person's photo in a private chat, when we have one. */
+  avatarRef: string | null;
+  channel: { id: string; type: ChannelType; name: string; business: boolean };
 }
 
 export interface Message {
@@ -60,8 +64,9 @@ export interface Message {
 }
 
 export interface ChannelItem {
-  kind: 'facebook' | 'telegram';
-  /** Facebook: the channel id. Telegram: the group's conversation id. */
+  /** business: a personal Telegram account connected to the bot. */
+  kind: 'facebook' | 'telegram' | 'business';
+  /** Facebook and personal accounts: the channel id. Telegram groups: the conversation id. */
   id: string;
   externalId: string;
   name: string;
@@ -69,10 +74,14 @@ export interface ChannelItem {
   unread: number;
   lastMessageAt: string | null;
   removable: boolean;
+  /** Personal accounts: something the owner must fix in Telegram. */
+  problem?: 'disconnected' | 'read-only';
 }
 
 export interface ChannelsOverview {
-  telegram: { connected: boolean; username: string | null };
+  telegram: { connected: boolean; username: string | null; businessMode: boolean };
+  /** Personal accounts waiting for approval. */
+  requests: { id: string; name: string; username: string | null }[];
   facebook: { loginReady: boolean };
   items: ChannelItem[];
 }
@@ -134,6 +143,23 @@ const post = (body?: unknown): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
+/** Vercel refuses requests over 4.5 MB; bigger files go through Cloudflare when DL Chat runs there. */
+const DIRECT_UPLOAD_MAX = 4 * 1024 * 1024;
+
+/** Upload to the file store and return its id, or null when the API takes big files itself. */
+async function uploadFirst(file: File) {
+  const { upload, maxSize } = await request<{ upload: { id: string; url: string } | null; maxSize: number | null }>('/uploads', {
+    method: 'POST',
+  });
+  if (!upload) return null;
+  if (maxSize && file.size > maxSize) {
+    throw new ApiError(`This file is too big. The limit is ${Math.floor(maxSize / 1024 / 1024)} MB.`, 413);
+  }
+  const res = await fetch(upload.url, { method: 'PUT', body: file }).catch(() => null);
+  if (!res?.ok) throw new ApiError('The file could not be uploaded. Please try again.', res?.status ?? 0);
+  return upload.id;
+}
+
 export interface StickerItem {
   fileId: string;
   thumbId: string | null;
@@ -177,6 +203,8 @@ export const api = {
     request<void>(`/channels/facebook/pages/${encodeURIComponent(pageId)}`, { method: 'DELETE' }),
   /** Admins only: every connected Facebook Page and Telegram group. */
   channelsOverview: () => request<ChannelsOverview>('/channels/overview'),
+  approveTelegramAccount: (channelId: string) => request<void>(`/channels/telegram/accounts/${channelId}/approve`, post()),
+  removeTelegramAccount: (channelId: string) => request<void>(`/channels/telegram/accounts/${channelId}`, { method: 'DELETE' }),
   leaveTelegramGroup: (conversationId: string) =>
     request<void>(`/channels/telegram/groups/${conversationId}`, { method: 'DELETE' }),
   conversations: () => request<Conversation[]>('/conversations'),
@@ -185,13 +213,16 @@ export const api = {
   markRead: (id: string) => request<void>(`/conversations/${id}/read`, post()),
   send: (id: string, text: string) => request<Message>(`/conversations/${id}/messages`, post({ text })),
   sendSticker: (id: string, fileId: string) => request<Message>(`/conversations/${id}/sticker`, post({ fileId })),
-  sendMedia: (id: string, file: File, caption?: string) =>
-    request<Message>(
-      `/conversations/${id}/media?name=${encodeURIComponent(file.name)}&type=${encodeURIComponent(file.type)}${
-        caption ? `&caption=${encodeURIComponent(caption)}` : ''
-      }`,
-      { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } },
-    ),
+  sendMedia: async (id: string, file: File, caption?: string) => {
+    const path = `/conversations/${id}/media?name=${encodeURIComponent(file.name)}&type=${encodeURIComponent(file.type)}${
+      caption ? `&caption=${encodeURIComponent(caption)}` : ''
+    }`;
+    const upload = file.size > DIRECT_UPLOAD_MAX ? await uploadFirst(file) : null;
+    if (upload) return request<Message>(`${path}&upload=${upload}`, { method: 'POST' });
+    return request<Message>(path, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } });
+  },
+  /** Where to connect for live updates (null = Socket.IO on this server). */
+  live: () => request<{ url: string | null }>('/live'),
   stickers: () => request<StickerPickerData>('/stickers'),
   stickerSet: (name: string) => request<StickerSetData & { added: boolean }>(`/stickers/sets/${encodeURIComponent(name)}`),
   discoverStickers: () => request<DiscoverSet[]>('/stickers/discover'),
@@ -222,9 +253,13 @@ export const api = {
 };
 
 export function mediaUrl(message: Message) {
-  if (message.localUrl) return message.localUrl;
-  if (!message.mediaRef) return null;
+  return message.localUrl ?? refUrl(message.mediaRef);
+}
+
+/** Address of a saved file. */
+export function refUrl(ref: string | null | undefined) {
+  if (!ref) return null;
   // "local:<id>" = a copy kept on our server (Facebook media); anything else is a Telegram file_id.
-  if (message.mediaRef.startsWith('local:')) return `/api/media/local/${message.mediaRef.slice(6)}`;
-  return `/api/media/telegram/${message.mediaRef}`;
+  if (ref.startsWith('local:')) return `/api/media/local/${ref.slice(6)}`;
+  return `/api/media/telegram/${ref}`;
 }

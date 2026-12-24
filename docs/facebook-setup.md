@@ -67,27 +67,24 @@ Restart `pnpm dev` so it reads `.env`. The log says either the connected Pages o
 2. Click **Verify and save**, and subscribe the fields `messages`,
    `messaging_postbacks` and `message_echoes`.
 
-## 6b. Connect your Pages (the easy way)
+## 7. Connect your Pages
 
 In DL Chat (as owner or admin): click **+** at the top of the chat list →
 **Connect Facebook Pages**. Log in to Facebook, tick the Pages you want, allow everything.
 You come back to the inbox and the Pages are connected: DL Chat saves each Page's token
 (encrypted) and links it to the webhook by itself. Use the same button to add more Pages
-later; hover a Page in the menu to disconnect it.
+later. To remove Pages, open **Channels** in the left bar.
 
-> Alternative without the button: paste Page tokens into `FACEBOOK_PAGE_TOKEN=` (comma-separated)
-> and restart the API.
-
-## 7. Test it
+## 8. Test it
 
 While the app is in **development mode**, only people with a role on the app can
 message the Page and reach DL Chat: you, and anyone you add under
 **App roles → Roles** (they must accept the invite).
 
-Open your Page in Messenger (`https://m.me/YOUR_PAGE_ID`, also in the inbox **+** menu)
+Open your Page in Messenger (`https://m.me/YOUR_PAGE_ID`, copy it with **Link** on the Channels page)
 and send a message. It appears in DL Chat with a blue **f** badge. Reply from DL Chat.
 
-## 8. Go live (messages from the public)
+## 9. Go live (messages from the public)
 
 To receive messages from everyone, Meta must approve the app:
 
@@ -97,7 +94,7 @@ To receive messages from everyone, Meta must approve the app:
 2. **Business verification** of your company may be required.
 3. When approved, switch the app from **Development** to **Live** at the top of the dashboard.
 
-For production, use your server's real HTTPS domain in the Callback URL instead of ngrok.
+For production, use your server's real HTTPS domain in the Callback URL instead of the tunnel.
 
 ---
 
@@ -108,6 +105,6 @@ For production, use your server's real HTTPS domain in the Callback URL instead 
 | "Verify and save" fails | The tunnel must be running, the URL must end with `/api/webhooks/facebook`, and the verify token must match `.env` exactly. Restart the API after editing `.env`. |
 | Facebook shows "Invalid Scopes" | Turn on the permissions in step 3, then press Connect again. |
 | Messages stopped after a restart | The tunnel address changed: put the new one in step 6. |
-| Messages from a friend don't arrive | In development mode they need a role on the app (step 7). |
+| Messages from a friend don't arrive | In development mode they need a role on the app (step 8). |
 | "Reply window closed" | The customer last wrote over 24 hours ago. Wait for them to message again. |
-| Name shows "Facebook user" | Facebook didn't share the name; usually fixed after App Review (step 8). |
+| Name shows "Facebook user" | Facebook didn't share the name; usually fixed after App Review (step 9). |

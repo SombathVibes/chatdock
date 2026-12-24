@@ -57,7 +57,7 @@ try {
   }
 
   console.log(`Temporary password: ${password}`);
-  console.log('Log in at http://localhost:3000 and you will be asked to choose your own password.\n');
+  console.log(`Log in at ${process.env.WEB_ORIGIN ?? 'http://localhost:3000'} and you will be asked to choose your own password.\n`);
 } finally {
   await client.end();
 }

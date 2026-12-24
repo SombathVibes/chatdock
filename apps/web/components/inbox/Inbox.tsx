@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { io } from 'socket.io-client';
 import { LoaderCircle } from 'lucide-react';
 import {
   PAGE_SIZE,
@@ -13,6 +12,7 @@ import {
   type Message,
   type StickerItem,
 } from '@/lib/api';
+import { connectLive } from '@/lib/live';
 import { refreshStickers } from './StickerPicker';
 import { CHANNEL_META } from './Avatar';
 import { ChatView } from './ChatView';
@@ -52,10 +52,12 @@ export function Inbox() {
   const [threads, setThreads] = useState<Record<string, Thread>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [source, setSourceRaw] = useState<Source>('all');
-  /** Facebook view: only this Page's chats (a channel id). */
+  /** Facebook or Telegram view: only this Page's or account's chats (a channel id). */
   const [pageId, setPageId] = useState<string | null>(null);
   /** The Channels page (owners/admins) instead of the chat list. */
   const [view, setView] = useState<'inbox' | 'channels'>('inbox');
+  /** Goes up when the server says the channel list changed. */
+  const [channelsVersion, setChannelsVersion] = useState(0);
   const setSource = useCallback((s: Source) => {
     setSourceRaw(s);
     setPageId(null);
@@ -121,16 +123,37 @@ export function Inbox() {
       .finally(() => setLoadingList(false));
   }, [me, toast]);
 
-  // Live updates (same origin; the login cookie authenticates the socket).
+  /** Load the newest messages of a chat, keeping any that are still being sent. */
+  const loadThread = useCallback(
+    (id: string) => {
+      api
+        .messages(id)
+        .then((msgs) =>
+          setThreads((all) => {
+            const pending = all[id]?.messages.filter((m) => m.status) ?? [];
+            return {
+              ...all,
+              [id]: {
+                messages: [...msgs, ...pending],
+                hasMore: msgs.length === PAGE_SIZE,
+                loading: false,
+                loadingOlder: false,
+              },
+            };
+          }),
+        )
+        .catch((e: Error) => {
+          toast(e.message);
+          patchThread(id, (t) => ({ ...t, loading: false }));
+        });
+    },
+    [patchThread, toast],
+  );
+
+  // Live updates.
   useEffect(() => {
     if (!me) return;
-    const socket = io({ transports: ['websocket'] });
-    // Logged out elsewhere, password changed, or account disabled.
-    socket.on('auth:required', () => window.location.replace('/login'));
-    socket.on('connect', () => setConnected(true));
-    socket.on('disconnect', () => setConnected(false));
-
-    socket.on('message:new', ({ conversation, message }: { conversation: Conversation; message: Message }) => {
+    const onMessage = ({ conversation, message }: { conversation: Conversation; message: Message }) => {
       const isOpen = selectedRef.current === conversation.id && document.visibilityState === 'visible';
 
       setThreads((all) => {
@@ -161,16 +184,38 @@ export function Inbox() {
       setChannels((prev) =>
         prev.some((c) => c.id === conversation.channel.id) ? prev : [...prev, { ...conversation.channel, externalId: '' }],
       );
-    });
-
-    socket.on('conversation:read', ({ conversationId }: { conversationId: string }) => {
-      setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)));
-    });
-
-    return () => {
-      socket.disconnect();
     };
-  }, [me]);
+
+    // A personal Telegram account was connected, approved or removed.
+    const onChannels = () => {
+      setChannelsVersion((v) => v + 1);
+      api
+        .channels()
+        .then(setChannels)
+        .catch(() => {});
+    };
+
+    const onRead = ({ conversationId }: { conversationId: string }) => {
+      setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)));
+    };
+
+    return connectLive({
+      onConnect: (again) => {
+        setConnected(true);
+        if (!again) return;
+        // Catch up on what arrived while we were disconnected.
+        api
+          .conversations()
+          .then((list) => setConversations([...list].sort(byLatest)))
+          .catch(() => {});
+        const open = selectedRef.current;
+        if (open) loadThread(open);
+      },
+      onDisconnect: () => setConnected(false),
+      onAuthRequired: () => window.location.replace('/login'),
+      on: { 'message:new': onMessage, 'channels:changed': onChannels, 'conversation:read': onRead },
+    });
+  }, [me, loadThread]);
 
   const openConversation = useCallback(
     (id: string) => {
@@ -184,36 +229,17 @@ export function Inbox() {
 
       setThreads((all) => (all[id] ? all : { ...all, [id]: EMPTY_THREAD }));
       // Always refresh in the background; cached messages show immediately.
-      api
-        .messages(id)
-        .then((msgs) =>
-          setThreads((all) => {
-            const pending = all[id]?.messages.filter((m) => m.status) ?? [];
-            return {
-              ...all,
-              [id]: {
-                messages: [...msgs, ...pending],
-                hasMore: msgs.length === PAGE_SIZE,
-                loading: false,
-                loadingOlder: false,
-              },
-            };
-          }),
-        )
-        .catch((e: Error) => {
-          toast(e.message);
-          patchThread(id, (t) => ({ ...t, loading: false }));
-        });
+      loadThread(id);
     },
-    [patchThread, toast],
+    [loadThread],
   );
 
   // From the Channels page: a Page shows its chats, a group opens its chat.
   const openFromChannels = useCallback(
     (item: ChannelItem) => {
       setView('inbox');
-      if (item.kind === 'facebook') {
-        setSourceRaw('facebook');
+      if (item.kind !== 'telegram') {
+        setSourceRaw(item.kind === 'facebook' ? 'facebook' : 'telegram');
         setPageId(item.id);
         setSelectedId(null);
       } else {
@@ -446,20 +472,20 @@ export function Inbox() {
     });
   }, [conversations, source, pageId, tab, deferredQuery]);
 
-  // Facebook Pages for the "All Pages ▾" picker, with unread counts.
+  // Facebook Pages (or Telegram accounts) for the "All Pages ▾" picker, with unread counts.
   const pages = useMemo<PageOption[]>(() => {
     const unreadBy = new Map<string, number>();
     for (const c of conversations)
-      if (c.channel.type === 'facebook') unreadBy.set(c.channel.id, (unreadBy.get(c.channel.id) ?? 0) + c.unreadCount);
+      if (c.channel.type === source) unreadBy.set(c.channel.id, (unreadBy.get(c.channel.id) ?? 0) + c.unreadCount);
     return channels
-      .filter((ch) => ch.type === 'facebook')
+      .filter((ch) => ch.type === source)
       .map((ch) => ({
         id: ch.id,
         name: ch.name,
         unread: unreadBy.get(ch.id) ?? 0,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [channels, conversations]);
+  }, [channels, conversations, source]);
   const canManage = me?.role === 'owner' || me?.role === 'admin';
 
   const openChannels = useCallback(() => {
@@ -548,6 +574,7 @@ export function Inbox() {
       />
       {view === 'channels' ? (
         <ChannelsPage
+          reloadKey={channelsVersion}
           onOpen={openFromChannels}
           onChanged={() =>
             api
@@ -563,7 +590,8 @@ export function Inbox() {
             ref={searchRef}
             hidden={!!selected}
             title={source === 'all' ? 'Inbox' : CHANNEL_META[source].label}
-            pages={source === 'facebook' ? pages : undefined}
+            pages={source === 'all' ? undefined : pages}
+            pageKind={source === 'all' ? undefined : source}
             pageId={pageId}
             onPage={setPageId}
             onManage={canManage ? openChannels : undefined}

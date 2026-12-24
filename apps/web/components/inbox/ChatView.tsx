@@ -130,7 +130,7 @@ export function ChatView({
         >
           <ChevronLeft className="size-6" />
         </button>
-        <Avatar name={conversation.title} size="sm" channel={conversation.channel.type} group={isGroup} />
+        <Avatar name={conversation.title} size="sm" channel={conversation.channel.type} group={isGroup} photo={conversation.avatarRef} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold tracking-tight">{conversation.title}</h2>
           <p className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
@@ -224,7 +224,9 @@ export function ChatView({
         {/* Floating composer: messages scroll underneath it and stay visible around it, like Telegram. */}
         <footer ref={footerRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),8px)] sm:px-4 md:px-6 md:pb-4">
           <div className="pointer-events-auto">
-            {conversation.channel.type === 'facebook' && <ReplyWindowNotice messages={messages} />}
+            {(conversation.channel.type === 'facebook' || conversation.channel.business) && (
+              <ReplyWindowNotice messages={messages} platform={conversation.channel.type === 'facebook' ? 'Facebook' : 'Telegram'} />
+            )}
             <Composer
               ref={composerRef}
               key={conversation.id}
@@ -290,7 +292,7 @@ export function ChatView({
  * Messenger only allows a Page to reply within 24 hours of the customer's last message.
  * Shows how long is left, or that the window has closed.
  */
-function ReplyWindowNotice({ messages }: { messages: Message[] }) {
+function ReplyWindowNotice({ messages, platform }: { messages: Message[]; platform: 'Facebook' | 'Telegram' }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60_000);
@@ -319,15 +321,15 @@ function ReplyWindowNotice({ messages }: { messages: Message[] }) {
       <p>
         {closed ? (
           <>
-            <b>Reply window closed.</b> Facebook only allows replies within 24 hours of the customer&apos;s last message.
-            You can reply again when they write to the Page.
+            <b>Reply window closed.</b> {platform} only allows replies within 24 hours of the customer&apos;s last message.
+            You can reply again when they write to you.
           </>
         ) : (
           <>
             <b>
               {hours > 0 ? `${hours}h${minutes ? ` ${minutes}m` : ''}` : `${minutes} min`} left to reply.
             </b>{' '}
-            Facebook only allows replies within 24 hours of the customer&apos;s last message.
+            {platform} only allows replies within 24 hours of the customer&apos;s last message.
           </>
         )}
       </p>

@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { CurrentUser, Public, type AuthUser } from '../auth/auth.decorators.js';
+import { EdgeService } from '../edge/edge.service.js';
 import { InboxService } from './inbox.service.js';
 import { MessagingService } from './messaging.service.js';
 
@@ -19,6 +20,7 @@ export class InboxController {
   constructor(
     private readonly inbox: InboxService,
     private readonly messaging: MessagingService,
+    private readonly edge: EdgeService,
   ) {}
 
   @Public()
@@ -79,18 +81,21 @@ export class InboxController {
 
   /**
    * Photo, video, GIF, audio or any file: raw bytes as application/octet-stream,
-   * with ?name=<file name>&type=<mime type>&caption=<text>.
+   * with ?name=<file name>&type=<mime type>&caption=<text>. Big files on Vercel are uploaded
+   * to Cloudflare first and sent with ?upload=<id> instead (see POST /uploads).
    */
   @Post('conversations/:id/media')
   @RouteConfig({ rateLimit: { max: 60, timeWindow: '1 minute' } })
-  sendMedia(
+  async sendMedia(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() file: unknown,
+    @Body() body: unknown,
     @Query('name') name?: string,
     @Query('type') type?: string,
     @Query('caption') caption?: string,
+    @Query('upload') upload?: string,
   ) {
+    const file = upload && this.edge.enabled ? await this.edge.readUpload(upload) : body;
     if (!Buffer.isBuffer(file) || file.length === 0) throw new BadRequestException('Send the file as application/octet-stream');
     const fileName = (name ?? 'file').replace(/[\\/\r\n"]/g, '_').slice(0, 200) || 'file';
     const mime = /^[\w.+-]+\/[\w.+-]+$/.test(type ?? '') ? type!.toLowerCase() : 'application/octet-stream';

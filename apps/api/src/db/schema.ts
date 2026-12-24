@@ -175,3 +175,10 @@ export const stickerSets = pgTable('sticker_sets', {
   title: text('title'),
   addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Wrong passwords per username, so guessing stays slow even when several copies of the API run. */
+export const loginAttempts = pgTable('login_attempts', {
+  username: text('username').primaryKey(),
+  failed: integer('failed').notNull().default(0),
+  resetAt: timestamp('reset_at', { withTimezone: true }).notNull(),
+});

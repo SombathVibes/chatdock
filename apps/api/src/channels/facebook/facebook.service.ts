@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import type { MessageMeta, MessageType } from '../../db/schema.js';
 import { decrypt, encrypt, hasEncryptionKey } from '../../common/secret-box.js';
+import { isServerless } from '../../common/background.js';
 import { InboxService } from '../../inbox/inbox.service.js';
 import { MediaStore } from '../../media/media-store.js';
 import type { Attachment, MessagingEvent, WebhookBody } from './facebook.types.js';
@@ -14,13 +15,19 @@ const FB_HOST = /(^|\.)(fbcdn\.net|fbsbx\.com|facebook\.com|fbcdn\.com|cdninstag
 /** The big thumbs-up ("like") button in Messenger. */
 const LIKE_STICKERS = new Set([369239263222822, 369239343222814, 369239383222810]);
 
+const UNKNOWN_NAME = 'Facebook user';
+
+interface Profile {
+  name: string;
+  /** Our own copy of the photo ("local:<id>"). */
+  avatarUrl: string | null;
+}
+
 interface Page {
   id: string;
   name: string;
   token: string;
   channelId: string;
-  /** 'login': connected with the button (token saved, encrypted, in the database). 'env': FACEBOOK_PAGE_TOKEN. */
-  source: 'login' | 'env';
 }
 
 /** Asked for when connecting Pages with Facebook Login. */
@@ -51,17 +58,17 @@ export class FacebookError extends Error {
 
 /**
  * Facebook Page channel (Messenger). Facebook pushes messages to our webhook,
- * so the API needs a public HTTPS address (ngrok while testing).
+ * so the API needs a public HTTPS address (a Cloudflare tunnel while testing).
  *
  * Settings (apps/api/.env): FACEBOOK_APP_ID, FACEBOOK_APP_SECRET, FACEBOOK_VERIFY_TOKEN,
  * TOKEN_ENCRYPTION_KEY. Pages are connected with the "Connect Facebook Pages" button
- * (Facebook Login); FACEBOOK_PAGE_TOKEN (comma-separated) still works as a fallback.
+ * (Facebook Login); their tokens are saved encrypted in the database.
  */
 @Injectable()
 export class FacebookService implements OnApplicationBootstrap {
   private readonly logger = new Logger(FacebookService.name);
   private readonly pages = new Map<string, Page>();
-  private readonly names = new Map<string, string>();
+  private readonly profiles = new Map<string, Profile>();
   private appSecret?: string;
   private verifyToken?: string;
   private appId?: string;
@@ -81,7 +88,7 @@ export class FacebookService implements OnApplicationBootstrap {
       appIdSet: Boolean(this.appId),
       /** The "Connect Facebook Pages" button can be used. */
       loginReady: Boolean(this.appId && this.appSecret && this.verifyToken && hasEncryptionKey()),
-      pages: [...this.pages.values()].map((p) => ({ id: p.id, name: p.name, source: p.source })),
+      pages: [...this.pages.values()].map((p) => ({ id: p.id, name: p.name })),
     };
   }
 
@@ -89,43 +96,40 @@ export class FacebookService implements OnApplicationBootstrap {
     this.appSecret = process.env.FACEBOOK_APP_SECRET?.trim() || undefined;
     this.verifyToken = process.env.FACEBOOK_VERIFY_TOKEN?.trim() || undefined;
     this.appId = process.env.FACEBOOK_APP_ID?.trim() || undefined;
-    const tokens = (process.env.FACEBOOK_PAGE_TOKEN ?? '')
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
 
     if (!this.appSecret || !this.verifyToken) {
       this.logger.warn('Facebook disabled: set FACEBOOK_APP_ID, FACEBOOK_APP_SECRET and FACEBOOK_VERIFY_TOKEN.');
       return;
     }
 
-    // Pages connected with the button: tokens are in the database.
-    for (const row of await this.inbox.channelsOfType('facebook')) {
-      const sealed = row.config?.token;
-      if (typeof sealed !== 'string') continue;
-      try {
-        this.pages.set(row.externalId, { id: row.externalId, name: row.name, token: decrypt(sealed), channelId: row.id, source: 'login' });
-      } catch (err) {
-        this.logger.error(`Could not read the saved token of "${row.name}" (was TOKEN_ENCRYPTION_KEY changed?): ${(err as Error).message}`);
-      }
-    }
-
-    // Fallback: tokens pasted into .env.
-    for (const token of tokens) {
-      try {
-        const me = await this.identify(token);
-        if (this.pages.has(me.id)) continue; // already connected with the button
-        const channel = await this.inbox.upsertChannel({ type: 'facebook', externalId: me.id, name: me.name });
-        this.pages.set(me.id, { id: me.id, name: me.name, token, channelId: channel.id, source: 'env' });
-        await this.subscribe(me.id, token);
-      } catch (err) {
-        this.logger.error(`Facebook Page token rejected (check FACEBOOK_PAGE_TOKEN): ${(err as Error).message}`);
-      }
-    }
+    await this.loadPages();
 
     const names = [...this.pages.values()].map((p) => p.name);
     if (names.length) this.logger.log(`Facebook Pages connected: ${names.join(', ')}`);
     else this.logger.log('No Facebook Pages connected yet: use "Connect Facebook Pages" in the inbox.');
+  }
+
+  /** On Vercel several copies of the API run: pick up Pages another copy connected or removed. */
+  async sync() {
+    if (isServerless() && this.appSecret && this.verifyToken) await this.loadPages();
+  }
+
+  /** Pages connected with the button: tokens are in the database. */
+  private async loadPages() {
+    const found = new Set<string>();
+    for (const row of await this.inbox.channelsOfType('facebook')) {
+      const sealed = row.config?.token;
+      if (typeof sealed !== 'string') continue;
+      try {
+        found.add(row.externalId);
+        this.pages.set(row.externalId, { id: row.externalId, name: row.name, token: decrypt(sealed), channelId: row.id });
+      } catch (err) {
+        this.logger.error(
+          `Could not read the saved token of "${row.name}" (was TOKEN_ENCRYPTION_KEY changed?): ${(err as Error).message}`,
+        );
+      }
+    }
+    for (const id of this.pages.keys()) if (!found.has(id)) this.pages.delete(id);
   }
 
   /** Facebook's login page, asking for the Page permissions DL Chat needs. */
@@ -151,7 +155,8 @@ export class FacebookService implements OnApplicationBootstrap {
     if (!this.appId || !this.appSecret) throw new FacebookError('FACEBOOK_APP_ID and FACEBOOK_APP_SECRET are not set.');
     const oauth = async (params: Record<string, string>) => {
       const url = new URL(`${GRAPH}/oauth/access_token`);
-      for (const [k, v] of Object.entries({ client_id: this.appId!, client_secret: this.appSecret!, ...params })) url.searchParams.set(k, v);
+      for (const [k, v] of Object.entries({ client_id: this.appId!, client_secret: this.appSecret!, ...params }))
+        url.searchParams.set(k, v);
       const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       const data = (await res.json().catch(() => ({}))) as { access_token?: string; error?: { message?: string; code?: number } };
       if (!data.access_token) throw new FacebookError(data.error?.message ?? `HTTP ${res.status}`, data.error?.code);
@@ -166,7 +171,9 @@ export class FacebookService implements OnApplicationBootstrap {
     const granted = new Set(perms.data.filter((p) => p.status === 'granted').map((p) => p.permission));
     const missing = ['pages_show_list', 'pages_messaging', 'pages_manage_metadata'].filter((p) => !granted.has(p));
     if (missing.length) {
-      throw new FacebookError(`Facebook did not give these permissions: ${missing.join(', ')}. Connect again and allow all of them.`);
+      throw new FacebookError(
+        `Facebook did not give these permissions: ${missing.join(', ')}. Connect again and allow all of them.`,
+      );
     }
 
     const pages: { id: string; name: string; access_token: string }[] = [];
@@ -183,7 +190,8 @@ export class FacebookService implements OnApplicationBootstrap {
         next = u.pathname.replace(/^\/v[\d.]+/, '') + u.search;
       }
     }
-    if (!pages.length) throw new FacebookError('No Pages were shared. Connect again and tick the Pages you want in the Facebook window.');
+    if (!pages.length)
+      throw new FacebookError('No Pages were shared. Connect again and tick the Pages you want in the Facebook window.');
 
     const connected: string[] = [];
     const failed: string[] = [];
@@ -195,8 +203,8 @@ export class FacebookService implements OnApplicationBootstrap {
           name: p.name,
           config: { token: encrypt(p.access_token), connectedAt: new Date().toISOString() },
         });
-        this.pages.set(p.id, { id: p.id, name: p.name, token: p.access_token, channelId: channel.id, source: 'login' });
-        await this.subscribe(p.id, p.access_token, true);
+        this.pages.set(p.id, { id: p.id, name: p.name, token: p.access_token, channelId: channel.id });
+        await this.subscribe(p.id, p.access_token);
         connected.push(p.name);
       } catch (err) {
         this.logger.error(`Could not connect Page "${p.name}": ${(err as Error).message}`);
@@ -209,60 +217,22 @@ export class FacebookService implements OnApplicationBootstrap {
 
   /** Stop receiving a Page's messages. Its chat history stays in the inbox. */
   async disconnect(pageId: string) {
+    await this.sync();
     const page = this.pages.get(pageId);
     if (!page) return;
     await this.graph(`/${pageId}/subscribed_apps`, page.token, { method: 'DELETE' }).catch((err: Error) =>
       this.logger.warn(`Could not unlink Page "${page.name}" from the webhook: ${err.message}`),
     );
-    if (page.source === 'login') await this.inbox.setChannelConfig(page.channelId, {});
+    await this.inbox.setChannelConfig(page.channelId, {});
     this.pages.delete(pageId);
     this.logger.log(`Facebook Page "${page.name}" disconnected`);
   }
 
-  /**
-   * Which Page a token belongs to. Reading the Page's name needs pages_read_engagement,
-   * which tokens from the Messenger settings often lack, so fall back to asking with the
-   * app's own keys (debug_token), which needs no Page permission.
-   */
-  private async identify(token: string): Promise<{ id: string; name: string }> {
-    let info: { is_valid?: boolean; profile_id?: string; scopes?: string[]; type?: string } | undefined;
-    if (this.appId && this.appSecret) {
-      const appToken = `${this.appId}|${this.appSecret}`;
-      const res = await this.graph<{ data: NonNullable<typeof info> }>(
-        `/debug_token?input_token=${encodeURIComponent(token)}`,
-        appToken,
-      );
-      info = res.data;
-      if (!info.is_valid) throw new FacebookError('The Page token is not valid (expired or revoked). Generate a new one.');
-      if (info.type && info.type !== 'PAGE') throw new FacebookError(`This is a ${info.type} token, not a Page token.`);
-      const missing = ['pages_messaging', 'pages_manage_metadata'].filter((p) => !info?.scopes?.includes(p));
-      if (missing.length) this.logger.warn(`The Page token is missing permissions: ${missing.join(', ')}`);
-    }
-
-    try {
-      return await this.graph<{ id: string; name: string }>('/me?fields=id,name', token);
-    } catch (err) {
-      if (!info?.profile_id) throw err;
-      this.logger.warn(
-        "Could not read the Page's name (needs pages_read_engagement). Set FACEBOOK_PAGE_NAME in .env to show its name.",
-      );
-      return { id: info.profile_id, name: process.env.FACEBOOK_PAGE_NAME?.trim() || 'Facebook Page' };
-    }
-  }
-
   /** Ask Facebook to send this Page's messages to our app's webhook. */
-  private async subscribe(pageId: string, token: string, strict = false) {
-    try {
-      await this.graph(`/${pageId}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_echoes`, token, {
-        method: 'POST',
-      });
-    } catch (err) {
-      if (strict) throw err;
-      this.logger.warn(
-        `Could not subscribe the Page to webhooks automatically (${(err as Error).message}). ` +
-          'Subscribe it in the Meta app dashboard → Messenger → Webhooks.',
-      );
-    }
+  private async subscribe(pageId: string, token: string) {
+    await this.graph(`/${pageId}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_echoes`, token, {
+      method: 'POST',
+    });
   }
 
   /** GET /webhooks/facebook: Facebook checks the token we gave it in the dashboard. */
@@ -283,6 +253,7 @@ export class FacebookService implements OnApplicationBootstrap {
 
   async handleWebhook(body: WebhookBody) {
     if (body.object !== 'page') return;
+    await this.sync();
     for (const entry of body.entry ?? []) {
       for (const event of entry.messaging ?? []) {
         try {
@@ -305,12 +276,12 @@ export class FacebookService implements OnApplicationBootstrap {
     if (echo && this.appId && String(event.message?.app_id) === this.appId) return;
 
     const sentAt = new Date(event.timestamp || Date.now());
-    const name = await this.profileName(psid, page);
+    const { name, avatarUrl } = await this.profile(psid, page);
     const base = {
       channelId: page.channelId,
       direction: echo ? ('out' as const) : ('in' as const),
       conversation: { externalId: psid, type: 'private' as const, title: name },
-      contact: echo ? undefined : { externalId: psid, name },
+      contact: echo ? undefined : { externalId: psid, name, avatarUrl },
     };
 
     if (event.postback) {
@@ -320,7 +291,10 @@ export class FacebookService implements OnApplicationBootstrap {
         message: {
           externalId: event.postback.mid ?? `postback:${psid}:${event.timestamp}`,
           type: event.postback.title === 'Get Started' ? 'system' : 'text',
-          text: event.postback.title === 'Get Started' ? `${name} started a chat` : (event.postback.title ?? event.postback.payload ?? ''),
+          text:
+            event.postback.title === 'Get Started'
+              ? `${name} started a chat`
+              : (event.postback.title ?? event.postback.payload ?? ''),
           sentAt,
         },
       });
@@ -412,29 +386,54 @@ export class FacebookService implements OnApplicationBootstrap {
     }
   }
 
-  /** The customer's name, looked up once per person. */
-  private async profileName(psid: string, page: Page) {
-    const cached = this.names.get(psid);
+  /** The customer's name and photo, looked up once per person. */
+  private async profile(psid: string, page: Page): Promise<Profile> {
+    const cached = this.profiles.get(psid);
     if (cached) return cached;
-    let name = 'Facebook user';
+    const saved = await this.inbox.contactOf(page.channelId, psid);
+    let name = '';
+    let avatarUrl = saved?.avatarUrl ?? null;
     try {
-      const p = await this.graph<{ name?: string; first_name?: string; last_name?: string }>(
-        `/${psid}?fields=name,first_name,last_name`,
+      const p = await this.graph<{
+        name?: string;
+        first_name?: string;
+        last_name?: string;
+        picture?: { data?: { url?: string; is_silhouette?: boolean } };
+      }>(`/${psid}?fields=name,first_name,last_name,picture.width(200).height(200){url,is_silhouette}`, page.token);
+      name = p.name || [p.first_name, p.last_name].filter(Boolean).join(' ');
+      const photo = p.picture?.data;
+      if (!avatarUrl && photo?.url && !photo.is_silhouette) avatarUrl = await this.download(photo.url);
+    } catch {
+      // Without Advanced Access, Facebook hides the profile of people who have no role in the app.
+      name = await this.nameFromChat(psid, page);
+    }
+    name ||= saved?.name || UNKNOWN_NAME;
+    const profile = { name, avatarUrl };
+    if (name !== UNKNOWN_NAME) {
+      if (this.profiles.size > 5000) this.profiles.clear();
+      this.profiles.set(psid, profile);
+    }
+    return profile;
+  }
+
+  /** The Page may always see who it is chatting with: the name (but no photo) is in the chat's details. */
+  private async nameFromChat(psid: string, page: Page) {
+    try {
+      const res = await this.graph<{ data?: { participants?: { data?: { id: string; name?: string }[] } }[] }>(
+        `/${page.id}/conversations?platform=messenger&user_id=${psid}&fields=participants`,
         page.token,
       );
-      name = p.name || [p.first_name, p.last_name].filter(Boolean).join(' ') || name;
-      if (this.names.size > 5000) this.names.clear();
-      this.names.set(psid, name);
+      return res.data?.[0]?.participants?.data?.find((p) => p.id === psid)?.name ?? '';
     } catch (err) {
-      // Usually missing permission or Advanced Access; not fatal.
       this.logger.warn(`Could not load a Facebook user's name: ${(err as Error).message}`);
+      return '';
     }
-    return name;
   }
 
   private page(pageId: string) {
     const page = this.pages.get(pageId);
-    if (!page) throw new FacebookError('This Facebook Page is not connected. Check FACEBOOK_PAGE_TOKEN and restart the API.');
+    if (!page)
+      throw new FacebookError('This Facebook Page is not connected. An owner or admin can connect it on the Channels page.');
     return page;
   }
 

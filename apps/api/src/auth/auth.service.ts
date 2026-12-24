@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Inject,
   Injectable,
   NotFoundException,
@@ -12,12 +13,14 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { and, asc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { Subject } from 'rxjs';
 import { DB, type Db } from '../db/db.module.js';
-import { sessions, users, type UserRole } from '../db/schema.js';
+import { loginAttempts, sessions, users, type UserRole } from '../db/schema.js';
 import type { AuthUser } from './auth.decorators.js';
 
 export const SESSION_TTL_MS = 30 * 86_400_000;
 const SESSION_REFRESH_MS = 15 * 86_400_000;
 const CACHE_TTL_MS = 15_000;
+/** Wrong passwords allowed per username in each window. */
+const MAX_FAILED = 10;
 const USERNAME_RE = /^[a-z0-9_.]{3,32}$/;
 // Used when the username doesn't exist, so a wrong username takes as long as a wrong password.
 const DUMMY_HASH = await hash('dummy-password-for-timing');
@@ -72,12 +75,19 @@ export class AuthService {
   async login(rawUsername: unknown, password: unknown, userAgent?: string) {
     const username = typeof rawUsername === 'string' ? rawUsername.trim().toLowerCase() : '';
     const pw = typeof password === 'string' ? password : '';
-    const [user] = await this.db.select().from(users).where(eq(users.username, username));
+    const [[user], [tries]] = await Promise.all([
+      this.db.select().from(users).where(eq(users.username, username)),
+      this.db.select().from(loginAttempts).where(and(eq(loginAttempts.username, username), gt(loginAttempts.resetAt, new Date()))),
+    ]);
+    if (tries && tries.failed >= MAX_FAILED) throw new HttpException('Too many wrong passwords. Try again in 5 minutes.', 429);
 
     const ok = await verify(user?.passwordHash ?? DUMMY_HASH, pw).catch(() => false);
     if (!user || !ok || user.disabledAt) {
+      // Only real usernames, so random names can't fill the table.
+      if (user) await this.countFailedLogin(username);
       throw new UnauthorizedException('Wrong username or password.');
     }
+    if (tries) await this.db.delete(loginAttempts).where(eq(loginAttempts.username, username));
 
     const token = randomBytes(32).toString('base64url');
     await this.db.insert(sessions).values({
@@ -88,6 +98,19 @@ export class AuthService {
     });
     await this.db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
     return { token, user: this.toAuthUser(user) };
+  }
+
+  private async countFailedLogin(username: string) {
+    await this.db
+      .insert(loginAttempts)
+      .values({ username, failed: 1, resetAt: sql`now() + interval '5 minutes'` })
+      .onConflictDoUpdate({
+        target: loginAttempts.username,
+        set: {
+          failed: sql`case when ${loginAttempts.resetAt} < now() then 1 else ${loginAttempts.failed} + 1 end`,
+          resetAt: sql`case when ${loginAttempts.resetAt} < now() then now() + interval '5 minutes' else ${loginAttempts.resetAt} end`,
+        },
+      });
   }
 
   /** Returns the user for a session token, or null. Extends sessions that are past half-life. */
