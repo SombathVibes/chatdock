@@ -1,16 +1,9 @@
 import { AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { useState } from 'react';
+import { Logo } from '@/components/Logo';
 
 /** Centered card used by the login and change-password pages. */
-export function AuthCard({
-  title,
-  subtitle,
-  children,
-}: {
-  title: string;
-  subtitle: string;
-  children: React.ReactNode;
-}) {
+export function AuthCard({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[var(--bg)] p-6">
       {/* Soft brand glow behind the card. */}
@@ -19,9 +12,7 @@ export function AuthCard({
 
       <div className="relative w-full max-w-[380px] animate-in">
         <div className="mb-7 flex flex-col items-center text-center">
-          <div className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-base font-bold tracking-tight text-white shadow-lg shadow-violet-500/30">
-            DL
-          </div>
+          <Logo className="size-14 rounded-[13px] shadow-lg shadow-violet-500/30" />
           <h1 className="mt-5 text-2xl font-semibold tracking-tight">{title}</h1>
           <p className="mt-1.5 text-sm text-[var(--muted)]">{subtitle}</p>
         </div>
@@ -86,7 +77,10 @@ export function Field({
 export function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <div role="alert" className="flex animate-in items-start gap-2 rounded-xl bg-rose-500/10 px-3 py-2.5 text-[13px] text-rose-600 dark:text-rose-400">
+    <div
+      role="alert"
+      className="flex animate-in items-start gap-2 rounded-xl bg-rose-500/10 px-3 py-2.5 text-[13px] text-rose-600 dark:text-rose-400"
+    >
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
       {message}
     </div>

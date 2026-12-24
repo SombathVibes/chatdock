@@ -1,6 +1,6 @@
 # Connect a Facebook Page
 
-DL Chat shows the Messenger chats of your Facebook Page and lets your team reply
+ChatDock shows the Messenger chats of your Facebook Page and lets your team reply
 (text, photos, videos, files and voice).
 
 What Facebook does **not** allow:
@@ -23,7 +23,7 @@ You need: a Facebook Page you are an **admin** of, about 20 minutes, and
 2. **My Apps → Create app**.
 3. Use case: choose **"Engage with customers on Messenger from Meta"**.
    (If you only see app *types*, choose **Business**.)
-4. Give it a name, for example `DL Chat`, and finish.
+4. Give it a name, for example `ChatDock`, and finish.
 
 ## 2. Copy the App ID and App Secret
 
@@ -42,7 +42,7 @@ right away for your own Pages; Meta's review is only needed to go live.
 
 ## 4. Give the API a public address (Cloudflare tunnel)
 
-Facebook *sends* new messages to DL Chat, so the API needs an internet address.
+Facebook *sends* new messages to ChatDock, so the API needs an internet address.
 On your Mac use Cloudflare's free tunnel (no account needed):
 
 ```bash
@@ -69,20 +69,20 @@ Restart `pnpm dev` so it reads `.env`. The log says either the connected Pages o
 
 ## 7. Connect your Pages
 
-In DL Chat (as owner or admin): click **+** at the top of the chat list →
+In ChatDock (as owner or admin): click **+** at the top of the chat list →
 **Connect Facebook Pages**. Log in to Facebook, tick the Pages you want, allow everything.
-You come back to the inbox and the Pages are connected: DL Chat saves each Page's token
+You come back to the inbox and the Pages are connected: ChatDock saves each Page's token
 (encrypted) and links it to the webhook by itself. Use the same button to add more Pages
 later. To remove Pages, open **Channels** in the left bar.
 
 ## 8. Test it
 
 While the app is in **development mode**, only people with a role on the app can
-message the Page and reach DL Chat: you, and anyone you add under
+message the Page and reach ChatDock: you, and anyone you add under
 **App roles → Roles** (they must accept the invite).
 
 Open your Page in Messenger (`https://m.me/YOUR_PAGE_ID`, copy it with **Link** on the Channels page)
-and send a message. It appears in DL Chat with a blue **f** badge. Reply from DL Chat.
+and send a message. It appears in ChatDock with a blue **f** badge. Reply from ChatDock.
 
 ## 9. Go live (messages from the public)
 

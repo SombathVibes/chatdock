@@ -1,5 +1,17 @@
-import { BadRequestException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { Roles } from '../auth/auth.decorators.js';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
+import { RouteConfig } from '@nestjs/platform-fastify';
+import { Can, CurrentUser, type AuthUser } from '../auth/auth.decorators.js';
 import { InboxService } from '../inbox/inbox.service.js';
 import { FacebookService } from './facebook/facebook.service.js';
 import { TelegramService } from './telegram/telegram.service.js';
@@ -14,7 +26,7 @@ export interface ChannelItem {
   chats: number;
   unread: number;
   lastMessageAt: string | null;
-  /** Can be removed from DL Chat here (a Telegram group only while the bot is running). */
+  /** Can be removed from ChatDock here. */
   removable: boolean;
   /** Personal accounts: something the owner must fix in Telegram. */
   problem?: 'disconnected' | 'read-only';
@@ -29,21 +41,20 @@ export class ChannelsController {
     private readonly telegram: TelegramService,
   ) {}
 
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Get('channels/overview')
-  async overview() {
-    await Promise.all([this.facebook.sync(), this.telegram.sync()]);
-    const [all, stats] = await Promise.all([this.inbox.listChannels(), this.inbox.channelStats()]);
+  async overview(@CurrentUser() { teamId }: AuthUser) {
+    const [all, stats, bot] = await Promise.all([
+      this.inbox.listChannels(teamId),
+      this.inbox.channelStats(teamId),
+      this.telegram.forTeam(teamId),
+    ]);
     const statsBy = new Map(stats.map((s) => [s.channelId, s]));
-    const fb = this.facebook.status();
-    const pages = new Map(fb.pages.map((p) => [p.id, p]));
-    const tg = this.telegram.info();
     const items: ChannelItem[] = [];
 
     for (const ch of all) {
       if (ch.type === 'facebook') {
-        const page = pages.get(ch.externalId);
-        if (!page) continue; // removed: old chats stay in the inbox, but it is not connected
+        if (!ch.active) continue; // removed: old chats stay in the inbox, but it is not connected
         const s = statsBy.get(ch.id);
         items.push({
           kind: 'facebook',
@@ -55,9 +66,9 @@ export class ChannelsController {
           lastMessageAt: s?.lastMessageAt ? new Date(s.lastMessageAt).toISOString() : null,
           removable: true,
         });
-      } else if (ch.type === 'telegram' && ch.id === tg.channelId) {
+      } else if (ch.type === 'telegram' && ch.id === bot?.channelId) {
         for (const g of await this.inbox.groupsOf(ch.id)) {
-          if (this.telegram.hasLeft(g.externalId)) continue;
+          if (bot.hasLeft(g.externalId)) continue;
           items.push({
             kind: 'telegram',
             id: g.id,
@@ -66,13 +77,13 @@ export class ChannelsController {
             chats: 1,
             unread: g.unreadCount,
             lastMessageAt: g.lastMessageAt ? g.lastMessageAt.toISOString() : null,
-            removable: tg.connected,
+            removable: true,
           });
         }
       }
     }
 
-    const accounts = this.telegram.business.list();
+    const accounts = bot?.business.list() ?? [];
     for (const a of accounts) {
       if (a.status !== 'approved') continue;
       const s = statsBy.get(a.channelId);
@@ -90,44 +101,59 @@ export class ChannelsController {
     }
 
     return {
-      telegram: { connected: tg.connected, username: tg.username, businessMode: await this.telegram.businessModeOn() },
+      telegram: { connected: !!bot, username: bot?.username ?? null, businessMode: (await bot?.businessModeOn()) ?? false },
       /** Accounts waiting for an owner or admin to approve them. */
       requests: accounts
         .filter((a) => a.status === 'pending' && a.enabled)
         .map((a) => ({ id: a.channelId, name: a.name, username: a.username })),
-      facebook: { loginReady: fb.loginReady },
+      facebook: { loginReady: this.facebook.loginReady },
       items,
     };
   }
 
+  /** Connect the team's Telegram bot with its token from @BotFather. */
+  @Can('channels')
+  @Post('channels/telegram/bot')
+  @HttpCode(200)
+  @RouteConfig({ rateLimit: { max: 10, timeWindow: '1 minute' } })
+  connectBot(@CurrentUser() user: AuthUser, @Body() body: { token?: unknown }) {
+    return this.telegram.connect(user.teamId, body?.token);
+  }
+
+  @Can('channels')
+  @Delete('channels/telegram/bot')
+  @HttpCode(204)
+  async disconnectBot(@CurrentUser() user: AuthUser) {
+    await this.telegram.disconnect(user.teamId);
+  }
+
   /** Start receiving this personal account's chats. */
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Post('channels/telegram/accounts/:channelId/approve')
   @HttpCode(204)
-  async approveAccount(@Param('channelId', ParseUUIDPipe) id: string) {
-    await this.telegram.sync();
-    if (!(await this.telegram.business.setStatus(id, 'approved'))) throw new NotFoundException('Account not found');
+  async approveAccount(@CurrentUser() user: AuthUser, @Param('channelId', ParseUUIDPipe) id: string) {
+    const bot = await this.telegram.forTeam(user.teamId);
+    if (!(await bot?.business.setStatus(id, 'approved'))) throw new NotFoundException('Account not found');
   }
 
   /** Refuse a request, or stop receiving an approved account's chats. */
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Delete('channels/telegram/accounts/:channelId')
   @HttpCode(204)
-  async removeAccount(@Param('channelId', ParseUUIDPipe) id: string) {
-    await this.telegram.sync();
-    if (!(await this.telegram.business.setStatus(id, 'removed'))) throw new NotFoundException('Account not found');
+  async removeAccount(@CurrentUser() user: AuthUser, @Param('channelId', ParseUUIDPipe) id: string) {
+    const bot = await this.telegram.forTeam(user.teamId);
+    if (!(await bot?.business.setStatus(id, 'removed'))) throw new NotFoundException('Account not found');
   }
 
   /** The bot leaves this Telegram group. */
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Delete('channels/telegram/groups/:conversationId')
   @HttpCode(204)
-  async leaveGroup(@Param('conversationId', ParseUUIDPipe) id: string) {
-    await this.telegram.sync();
-    const conv = await this.inbox.conversationById(id);
-    const tg = this.telegram.info();
-    if (!conv || conv.channelId !== tg.channelId) throw new NotFoundException('Group not found');
-    if (conv.type !== 'group') throw new BadRequestException('Only groups can be left');
-    await this.telegram.leaveGroup(conv.externalId);
+  async leaveGroup(@CurrentUser() user: AuthUser, @Param('conversationId', ParseUUIDPipe) id: string) {
+    const { conversation } = await this.inbox.getChannelForConversation(user.teamId, id);
+    const bot = await this.telegram.forTeam(user.teamId);
+    if (conversation.channelId !== bot?.channelId) throw new NotFoundException('Group not found');
+    if (conversation.type !== 'group') throw new BadRequestException('Only groups can be left');
+    await bot.leaveGroup(conversation.externalId);
   }
 }

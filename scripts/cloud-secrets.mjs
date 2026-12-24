@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Copies DL Chat's settings to Vercel and Cloudflare. Values are never printed.
+// Copies ChatDock's settings to Vercel and Cloudflare. Values are never printed.
 //
 //   node scripts/cloud-secrets.mjs
 //
@@ -69,9 +69,11 @@ const api = {
   WEB_ORIGIN: cloud.WEB_ORIGIN,
   EDGE_URL: cloud.EDGE_URL,
   EDGE_SECRET: cloud.EDGE_SECRET,
+  API_URL: cloud.API_URL,
+  // "true" lets anyone create their own team.
+  ALLOW_SIGNUP: cloud.ALLOW_SIGNUP === 'true' ? 'true' : 'false',
 };
 for (const name of [
-  'TELEGRAM_BOT_TOKEN',
   'FACEBOOK_APP_ID',
   'FACEBOOK_APP_SECRET',
   'FACEBOOK_VERIFY_TOKEN',

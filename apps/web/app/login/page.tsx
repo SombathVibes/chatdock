@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { AuthCard, Field, FormError, SubmitButton } from '@/components/auth/AuthCard';
 import { api } from '@/lib/api';
 
@@ -9,6 +10,16 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [signup, setSignup] = useState(false);
+
+  useEffect(() => {
+    // Already logged in here.
+    void api.session().then((me) => me && window.location.replace(me.mustChangePassword ? '/change-password' : '/'));
+    api
+      .authOptions()
+      .then((o) => setSignup(o.signup))
+      .catch(() => {});
+  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -32,7 +43,19 @@ export default function LoginPage() {
         <FormError message={error} />
         <SubmitButton busy={busy}>Log in</SubmitButton>
       </form>
-      <p className="mt-5 text-center text-xs text-[var(--muted)]">No account? Ask the owner of this inbox to add you.</p>
+      <p className="mt-5 text-center text-xs text-[var(--muted)]">
+        {signup ? (
+          <>
+            New here?{' '}
+            <Link href="/signup" className="font-medium text-[var(--accent)] hover:underline">
+              Create a team
+            </Link>
+            . Joining a team? Ask its owner for an invite link.
+          </>
+        ) : (
+          'No account? Ask the owner of your team for an invite link.'
+        )}
+      </p>
     </AuthCard>
   );
 }

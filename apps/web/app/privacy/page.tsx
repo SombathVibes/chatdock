@@ -3,11 +3,11 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 export const metadata: Metadata = {
-  title: 'Privacy Policy · DL Chat',
-  description: 'What DL Chat stores, why, and how to have your data deleted',
+  title: 'Privacy Policy · ChatDock',
+  description: 'What ChatDock stores, why, and how to have your data deleted',
 };
 
-/** Shown to everyone. Each copy of DL Chat sets its own; without one there is no page. */
+/** Shown to everyone. Each copy of ChatDock sets its own; without one there is no page. */
 const email = process.env.CONTACT_EMAIL?.trim();
 
 function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
@@ -31,12 +31,12 @@ export default function PrivacyPage() {
     <main className="min-h-screen bg-[var(--bg)] px-4 py-8 sm:py-14">
       <article className="mx-auto max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-[15px] leading-relaxed sm:p-10">
         <h1 className="text-2xl font-semibold tracking-tight">Privacy Policy</h1>
-        <p className="mt-1.5 text-sm text-[var(--muted)]">DL Chat · Last updated 24 December 2026</p>
+        <p className="mt-1.5 text-sm text-[var(--muted)]">ChatDock · Last updated 24 December 2026</p>
 
         <p className="mt-6">
-          DL Chat is a free, non-commercial inbox. It lets a small team read and answer messages sent to its Facebook Pages and
-          Telegram bot in one place. This policy covers people who write to those Pages, bots and groups, and the team members who
-          answer them.
+          ChatDock is a free, non-commercial inbox. Teams use it to read and answer messages sent to their own Facebook Pages and
+          Telegram bots in one place. This policy covers people who write to those Pages, bots and groups, and the team members
+          who answer them. Each team decides which Pages and bots it connects and how it answers you.
         </p>
 
         <Section title="What we store">
@@ -46,12 +46,15 @@ export default function PrivacyPage() {
               Page, your messages and their times, and the photos, voice messages and files you send.
             </li>
             <li>
-              <b>If you write to the Telegram bot, or in a group or account connected to it:</b> your name, username and Telegram
-              ID, your messages and their times, any location you share, and references to the files you send.
+              <b>If you write to a team&apos;s Telegram bot, or in a group or account connected to it:</b> your name, username and
+              Telegram ID, your messages and their times, any location you share, and references to the files you send.
             </li>
             <li>
               <b>If you manage a Facebook Page and connect it:</b> the Page&apos;s name, ID and access token. The token is stored
               encrypted.
+            </li>
+            <li>
+              <b>If you connect a Telegram bot:</b> the bot&apos;s name, ID and token. The token is stored encrypted.
             </li>
             <li>
               <b>If you are a team member:</b> your username, display name, role, a protected (hashed) form of your password, and
@@ -68,7 +71,11 @@ export default function PrivacyPage() {
         </Section>
 
         <Section title="Who can see it">
-          <p>The team members of this inbox can. These services also process data so that DL Chat can work:</p>
+          <p>
+            Only the team you wrote to can read your messages in ChatDock; other teams cannot. The person who runs ChatDock can
+            reach the stored data when needed to keep it working or to answer a request like yours. These services also process
+            data so that ChatDock can work:
+          </p>
           <ul>
             <li>
               <b>Meta (Facebook)</b> and <b>Telegram</b> deliver the messages.
@@ -81,7 +88,7 @@ export default function PrivacyPage() {
               <b>OpenStreetMap</b> provides the map picture when a team member views a shared location. <b>Google Maps</b> opens
               if they ask for directions.
             </li>
-            <li>When a message has a link, DL Chat may open that website to show a preview.</li>
+            <li>When a message has a link, ChatDock may open that website to show a preview.</li>
           </ul>
           <p>We may also share data if the law requires it.</p>
         </Section>
@@ -108,11 +115,11 @@ export default function PrivacyPage() {
               passwords or identity documents.
             </li>
             <li>We may ask you to send a short message from that account, to check that it is yours.</li>
-            <li>We delete your data from DL Chat within 30 days and reply when it is done.</li>
+            <li>We delete your data from ChatDock within 30 days and reply when it is done.</li>
           </ol>
           <p>
             This does not delete the copies that Facebook or Telegram keep. You can delete those in their own apps. If you
-            connected a Facebook Page, you can also remove DL Chat in your Facebook settings, under Business Integrations.
+            connected a Facebook Page, you can also remove our app in your Facebook settings, under Business Integrations.
           </p>
         </Section>
 

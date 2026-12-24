@@ -1,4 +1,4 @@
-# Run DL Chat online (Vercel + Cloudflare + Neon)
+# Run ChatDock online (Vercel + Cloudflare + Neon)
 
 | Part | Folder | Runs on |
 | --- | --- | --- |
@@ -7,7 +7,7 @@
 | Live updates and files | `apps/edge` | Cloudflare worker `chatdock-edge` |
 | Database | | Neon Postgres |
 
-On your own computer nothing changes: with `EDGE_URL` empty, DL Chat uses Socket.IO, the local
+On your own computer nothing changes: with `EDGE_URL` empty, ChatDock uses Socket.IO, the local
 disk and Telegram polling.
 
 ## First setup
@@ -21,6 +21,8 @@ disk and Telegram polling.
    WEB_ORIGIN=https://<web project>.vercel.app
    API_URL=https://<api project>.vercel.app
    EDGE_URL=https://<worker>.workers.dev
+   # true = anyone can create a team at /signup
+   ALLOW_SIGNUP=false
    NEON_PROJECT_ID=<id>
    NEON_BRANCH_ID=<id>
    ```
@@ -31,7 +33,7 @@ disk and Telegram polling.
 
    ```bash
    node --env-file=.env.cloud.local node_modules/drizzle-kit/bin.cjs push
-   node --env-file=.env.cloud.local scripts/create-owner.mjs <username> "Your Name"
+   node --env-file=.env.cloud.local scripts/create-owner.mjs <username> "Your Name" "Team name"
    ```
 
 7. In the web project, set `CONTACT_EMAIL` to a public contact address. It turns on the `/privacy` page, which Meta
@@ -40,9 +42,8 @@ disk and Telegram polling.
 
 ## Send messages to the online copy
 
-- **Telegram** (in `apps/api`): `node scripts/telegram-webhook.mjs on https://<api project>.vercel.app`.
-  A bot has one destination: while this is on, the copy on your computer gets no Telegram messages.
-  `off` switches back.
+- **Telegram**: each team pastes its bot's token on the **Channels** page. ChatDock tells Telegram where to send the
+  messages. A bot has one destination, so use another bot on your own computer.
 - **Facebook**: in the Meta app, set the webhook to `https://<api project>.vercel.app/api/webhooks/facebook`
   and add `https://<web project>.vercel.app/api/channels/facebook/callback` to the Facebook Login redirect addresses.
 

@@ -64,22 +64,41 @@ export class InboxService {
 
   private readonly queries: ReturnType<InboxService['prepareQueries']>;
 
-  /** Create or update the channel record for a connected account. */
+  /** Create or update a team's channel record for a connected account, and make it active. */
   async upsertChannel(input: {
+    teamId: string;
     type: ChannelType;
     externalId: string;
     name: string;
-    config?: Record<string, unknown>;
+    config: Record<string, unknown>;
   }) {
     const [row] = await this.db
       .insert(channels)
-      .values({ ...input, config: input.config ?? {} })
+      .values({ ...input, active: true })
       .onConflictDoUpdate({
-        target: [channels.type, channels.externalId],
-        set: { name: input.name, ...(input.config ? { config: input.config } : {}) },
+        target: [channels.teamId, channels.type, channels.externalId],
+        // Merged, so settings kept from before (like groups the bot left) stay.
+        set: { name: input.name, active: true, config: sql`${channels.config} || ${JSON.stringify(input.config)}::jsonb` },
       })
       .returning();
     return row;
+  }
+
+  /** The team whose bot or Page this is right now, whichever team that may be. */
+  async activeChannel(type: ChannelType, externalId: string) {
+    const [row] = await this.db
+      .select()
+      .from(channels)
+      .where(and(eq(channels.type, type), eq(channels.externalId, externalId), eq(channels.active, true)));
+    return row ?? null;
+  }
+
+  /** Stop using a channel and forget its token. Its chats stay. */
+  async deactivateChannel(id: string) {
+    await this.db
+      .update(channels)
+      .set({ active: false, config: sql`${channels.config} - 'token'` })
+      .where(eq(channels.id, id));
   }
 
   /**
@@ -93,17 +112,47 @@ export class InboxService {
       .where(and(eq(conversations.channelId, channelId), eq(conversations.externalId, fromExternalId)));
   }
 
-  /** Channels of one platform, with their stored settings (e.g. encrypted Page tokens). */
-  channelsOfType(type: ChannelType) {
-    return this.db.select().from(channels).where(eq(channels.type, type));
+  /** A team's active channels of one platform, with their stored settings (e.g. encrypted tokens). */
+  channelsOfType(teamId: string, type: ChannelType) {
+    return this.db
+      .select()
+      .from(channels)
+      .where(and(eq(channels.teamId, teamId), eq(channels.type, type), eq(channels.active, true)));
   }
 
-  async setChannelConfig(id: string, config: Record<string, unknown>) {
-    await this.db.update(channels).set({ config }).where(eq(channels.id, id));
+  /** Every team's bot, to start them when the API starts. */
+  allBots() {
+    return this.db
+      .select()
+      .from(channels)
+      .where(and(eq(channels.type, 'telegram'), eq(channels.active, true), sql`${channels.externalId} not like 'biz:%'`));
+  }
+
+  /** Change some settings of a channel; the others stay. */
+  async patchChannelConfig(id: string, patch: Record<string, unknown>) {
+    await this.db
+      .update(channels)
+      .set({ config: sql`${channels.config} || ${JSON.stringify(patch)}::jsonb` })
+      .where(eq(channels.id, id));
+  }
+
+  /** A saved file may be opened only by the team whose chat or contact it belongs to. */
+  async ownsMedia(teamId: string, ref: string) {
+    const res = await this.db.execute(sql`
+      select 1 from ${messages} m
+        join ${conversations} v on v.id = m.conversation_id
+        join ${channels} c on c.id = v.channel_id
+        where m.media_ref = ${ref} and c.team_id = ${teamId}
+      union all
+      select 1 from ${contacts} k
+        join ${channels} c on c.id = k.channel_id
+        where k.avatar_url = ${ref} and c.team_id = ${teamId}
+      limit 1`);
+    return res.rows.length > 0;
   }
 
   /** Per channel: number of chats, unread messages and the latest message time. */
-  channelStats() {
+  channelStats(teamId: string) {
     return this.db
       .select({
         channelId: conversations.channelId,
@@ -112,6 +161,8 @@ export class InboxService {
         lastMessageAt: sql<string | null>`max(${conversations.lastMessageAt})`,
       })
       .from(conversations)
+      .innerJoin(channels, eq(channels.id, conversations.channelId))
+      .where(eq(channels.teamId, teamId))
       .groupBy(conversations.channelId);
   }
 
@@ -131,8 +182,8 @@ export class InboxService {
   }
 
   /** Tell open inboxes to reload their channel list. */
-  notifyChannelsChanged() {
-    this.gateway.emit('channels:changed', {});
+  notifyChannelsChanged(teamId: string) {
+    this.gateway.emit(teamId, 'channels:changed', {});
   }
 
   /** What we saved about a person on a channel. */
@@ -144,28 +195,26 @@ export class InboxService {
     return row ?? null;
   }
 
-  async conversationById(id: string) {
-    const [row] = await this.db.select().from(conversations).where(eq(conversations.id, id));
-    return row ?? null;
-  }
-
-  listChannels() {
-    return this.db
-      .select({
-        id: channels.id,
-        type: channels.type,
-        name: channels.name,
-        externalId: channels.externalId,
-        /** A personal Telegram account rather than the bot itself. */
-        business: isBusiness,
-      })
-      .from(channels)
-      // Personal accounts nobody approved are only shown on the Channels page.
-      .where(
-        sql`(not ${isBusiness} or ${channels.config}->'business'->>'status' = 'approved'
+  listChannels(teamId: string) {
+    return (
+      this.db
+        .select({
+          id: channels.id,
+          type: channels.type,
+          name: channels.name,
+          externalId: channels.externalId,
+          /** A personal Telegram account rather than the bot itself. */
+          business: isBusiness,
+          active: channels.active,
+        })
+        .from(channels)
+        // Personal accounts nobody approved are only shown on the Channels page.
+        .where(
+          sql`${channels.teamId} = ${teamId} and (not ${isBusiness} or ${channels.config}->'business'->>'status' = 'approved'
           or exists (select 1 from conversations c where c.channel_id = ${channels.id}))`,
-      )
-      .orderBy(asc(channels.createdAt));
+        )
+        .orderBy(asc(channels.createdAt))
+    );
   }
 
   /** Save a message that arrived from a platform and notify the UI. */
@@ -223,25 +272,23 @@ export class InboxService {
         lastMessageAt: message.sentAt,
         lastMessagePreview: preview(message.type, message.text),
         // Join/leave notices and our own side's messages don't count as unread.
-        ...(message.type === 'system' || input.direction === 'out'
-          ? {}
-          : { unreadCount: sql`${conversations.unreadCount} + 1` }),
+        ...(message.type === 'system' || input.direction === 'out' ? {} : { unreadCount: sql`${conversations.unreadCount} + 1` }),
       })
       .where(eq(conversations.id, conversation.id));
 
     await this.broadcast(conversation.id, saved.id);
   }
 
-  /** Save a message we sent through a platform and notify the UI. */
   /** Offer this sticker set in the picker (learned from stickers people send). */
-  async rememberStickerSet(name: string, title?: string) {
+  async rememberStickerSet(teamId: string, name: string, title?: string) {
     await this.db
       .insert(stickerSets)
-      .values({ name, title: title ?? null })
+      .values({ teamId, name, title: title ?? null })
       .onConflictDoNothing()
       .catch(() => {});
   }
 
+  /** Save a message we sent through a platform and notify the UI. */
   async recordOutgoing(conversationId: string, out: OutgoingMessage) {
     const sentAt = out.sentAt ?? new Date();
     const [saved] = await this.db
@@ -273,9 +320,12 @@ export class InboxService {
   }
 
   private async broadcast(conversationId: string, messageId: string) {
-    const conversation = await this.getConversation(conversationId);
-    const message = await this.getMessage(messageId);
-    this.gateway.emit('message:new', { conversation, message });
+    const [[row], message] = await Promise.all([
+      this.conversationSelect().where(eq(conversations.id, conversationId)),
+      this.getMessage(messageId),
+    ]);
+    const { teamId, ...conversation } = row;
+    this.gateway.emit(teamId, 'message:new', { conversation, message });
     return message;
   }
 
@@ -283,6 +333,7 @@ export class InboxService {
     return this.db
       .select({
         id: conversations.id,
+        teamId: channels.teamId,
         type: conversations.type,
         title: conversations.title,
         externalId: conversations.externalId,
@@ -314,6 +365,7 @@ export class InboxService {
   private prepareQueries() {
     return {
       listConversations: this.conversationSelect()
+        .where(eq(channels.teamId, sql.placeholder('teamId')))
         .orderBy(sql`${conversations.lastMessageAt} desc nulls last`)
         .limit(sql.placeholder('limit'))
         .prepare('list_conversations'),
@@ -329,7 +381,7 @@ export class InboxService {
           and(
             eq(messages.conversationId, sql.placeholder('conversationId')),
             // Keyset pagination on (sent_at, id): stable even when timestamps tie.
-            sql`(${messages.sentAt}, ${messages.id}) < (select m.sent_at, m.id from messages m where m.id = ${sql.placeholder('before')})`,
+            sql`(${messages.sentAt}, ${messages.id}) < (select m.sent_at, m.id from messages m where m.id = ${sql.placeholder('before')} and m.conversation_id = ${sql.placeholder('conversationId')})`,
           ),
         )
         .orderBy(desc(messages.sentAt), desc(messages.id))
@@ -338,14 +390,9 @@ export class InboxService {
     };
   }
 
-  listConversations(limit = 200) {
-    return this.queries.listConversations.execute({ limit });
-  }
-
-  async getConversation(id: string) {
-    const [row] = await this.conversationSelect().where(eq(conversations.id, id));
-    if (!row) throw new NotFoundException('Conversation not found');
-    return row;
+  async listConversations(teamId: string, limit = 200) {
+    const rows = await this.queries.listConversations.execute({ teamId, limit });
+    return rows.map(({ teamId: _, ...conversation }) => conversation);
   }
 
   private messageSelect() {
@@ -373,7 +420,8 @@ export class InboxService {
   }
 
   /** Newest `limit` messages (oldest first), or the page before message `before`. */
-  async listMessages(conversationId: string, opts: { before?: string; limit?: number } = {}) {
+  async listMessages(teamId: string, conversationId: string, opts: { before?: string; limit?: number } = {}) {
+    await this.getChannelForConversation(teamId, conversationId);
     const limit = opts.limit ?? 50;
     const rows = opts.before
       ? await this.queries.listMessagesBefore.execute({ conversationId, before: opts.before, limit })
@@ -381,20 +429,19 @@ export class InboxService {
     return rows.reverse();
   }
 
-  async markRead(conversationId: string) {
-    await this.db
-      .update(conversations)
-      .set({ unreadCount: 0 })
-      .where(eq(conversations.id, conversationId));
-    this.gateway.emit('conversation:read', { conversationId });
+  async markRead(teamId: string, conversationId: string) {
+    await this.getChannelForConversation(teamId, conversationId);
+    await this.db.update(conversations).set({ unreadCount: 0 }).where(eq(conversations.id, conversationId));
+    this.gateway.emit(teamId, 'conversation:read', { conversationId });
   }
 
-  async getChannelForConversation(conversationId: string) {
+  /** The conversation and its channel. Another team's conversation is "not found": this is the check every chat action goes through. */
+  async getChannelForConversation(teamId: string, conversationId: string) {
     const [row] = await this.db
       .select({ channel: channels, conversation: conversations })
       .from(conversations)
       .innerJoin(channels, eq(channels.id, conversations.channelId))
-      .where(eq(conversations.id, conversationId));
+      .where(and(eq(conversations.id, conversationId), eq(channels.teamId, teamId)));
     if (!row) throw new NotFoundException('Conversation not found');
     return row;
   }

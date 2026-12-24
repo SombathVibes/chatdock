@@ -61,6 +61,8 @@ export function Composer({
   onSendVoice,
   onSendMedia,
   onSendSticker,
+  canSendMedia,
+  canEditStickers,
 }: {
   ref?: Ref<ComposerHandle>;
   placeholder: string;
@@ -69,6 +71,10 @@ export function Composer({
   onSendMedia: (file: File, caption?: string) => void;
   /** Telegram only; without it the sticker button is hidden. */
   onSendSticker?: (sticker: StickerItem) => void;
+  /** Files and voice messages. Without it only text can be sent. */
+  canSendMedia: boolean;
+  /** May add and remove sticker sets. */
+  canEditStickers: boolean;
 }) {
   const [draft, setDraft] = useState('');
   const [mode, setMode] = useState<Mode>('idle');
@@ -95,19 +101,26 @@ export function Composer({
   }, [hint]);
 
   // ---------- Attachments ----------
-  const addFiles = useCallback((list: FileList | File[]) => {
-    const next: Attachment[] = [];
-    for (const file of Array.from(list)) {
-      if (file.size > MAX_FILE) {
-        setHint(`${file.name} is over 50 MB, Telegram's limit for bots.`);
-        continue;
+  const addFiles = useCallback(
+    (list: FileList | File[]) => {
+      if (!canSendMedia) {
+        setHint('You can only send text.');
+        return;
       }
-      const preview = /^(image|video)\//.test(file.type) ? URL.createObjectURL(file) : null;
-      next.push({ id: `${Date.now()}-${Math.random()}`, file, preview });
-    }
-    if (next.length) setFiles((f) => [...f, ...next].slice(0, 10));
-    textareaRef.current?.focus();
-  }, []);
+      const next: Attachment[] = [];
+      for (const file of Array.from(list)) {
+        if (file.size > MAX_FILE) {
+          setHint(`${file.name} is over 50 MB, Telegram's limit for bots.`);
+          continue;
+        }
+        const preview = /^(image|video)\//.test(file.type) ? URL.createObjectURL(file) : null;
+        next.push({ id: `${Date.now()}-${Math.random()}`, file, preview });
+      }
+      if (next.length) setFiles((f) => [...f, ...next].slice(0, 10));
+      textareaRef.current?.focus();
+    },
+    [canSendMedia],
+  );
   useImperativeHandle(ref, () => ({ addFiles }), [addFiles]);
 
   function removeFile(id: string) {
@@ -155,6 +168,14 @@ export function Composer({
   }, []);
 
   useEffect(() => () => stopRecording(false), [stopRecording]);
+
+  // Permission to send files or voice taken away: drop what was waiting.
+  useEffect(() => {
+    if (canSendMedia) return;
+    setFiles([]);
+    setStickersOpen(false);
+    stopRecording(false);
+  }, [canSendMedia, stopRecording]);
 
   /** Opens the microphone and starts recording. Returns how long the permission step took (ms), or null on failure. */
   async function startRecording(): Promise<number | null> {
@@ -297,6 +318,7 @@ export function Composer({
 
   const recording = mode !== 'idle';
   const canSend = draft.trim().length > 0 || files.length > 0;
+  const showSend = canSend || !canSendMedia;
   const cancelProgress = Math.min(1, -drag.dx / -CANCEL_DX);
   const lockProgress = Math.min(1, -drag.dy / -LOCK_DY);
 
@@ -310,6 +332,7 @@ export function Composer({
 
       {stickersOpen && onSendSticker && (
         <StickerPicker
+          canEdit={canEditStickers}
           onClose={() => setStickersOpen(false)}
           onPick={(item) => {
             onSendSticker(item);
@@ -319,15 +342,17 @@ export function Composer({
       )}
 
       {/* Attach, as its own round button like Telegram Desktop */}
-      <button
-        onClick={() => fileInputRef.current?.click()}
-        aria-label="Attach photo, video or file"
-        title="Attach"
-        disabled={recording}
-        className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)]/92 md:size-12 text-[var(--muted)] shadow-[0_4px_24px_rgba(0,0,0,0.10)] ring-1 ring-[var(--border)] backdrop-blur-xl transition hover:text-[var(--accent)] disabled:opacity-40"
-      >
-        <Paperclip className="size-[21px] -rotate-45" strokeWidth={1.8} />
-      </button>
+      {canSendMedia && (
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          aria-label="Attach photo, video or file"
+          title="Attach"
+          disabled={recording}
+          className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)]/92 md:size-12 text-[var(--muted)] shadow-[0_4px_24px_rgba(0,0,0,0.10)] ring-1 ring-[var(--border)] backdrop-blur-xl transition hover:text-[var(--accent)] disabled:opacity-40"
+        >
+          <Paperclip className="size-[21px] -rotate-45" strokeWidth={1.8} />
+        </button>
+      )}
       <input
         ref={fileInputRef}
         type="file"
@@ -346,7 +371,11 @@ export function Composer({
               <div key={a.id} className="group relative shrink-0">
                 {a.preview && a.file.type.startsWith('image/') ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.preview} alt={a.file.name} className="size-20 rounded-xl object-cover ring-1 ring-[var(--border)]" />
+                  <img
+                    src={a.preview}
+                    alt={a.file.name}
+                    className="size-20 rounded-xl object-cover ring-1 ring-[var(--border)]"
+                  />
                 ) : a.preview ? (
                   <video src={a.preview} muted className="size-20 rounded-xl bg-black object-cover" />
                 ) : (
@@ -428,17 +457,19 @@ export function Composer({
                 placeholder={files.length ? 'Add a caption…' : placeholder}
                 className={`max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2.5 pl-4 ${onSendSticker ? 'pr-1.5' : 'pr-4'} md:py-3 text-base leading-6 outline-none placeholder:text-[var(--muted)] md:text-[14.5px]`}
               />
-              {onSendSticker && <button
-                data-sticker-toggle
-                onClick={() => setStickersOpen((v) => !v)}
-                aria-label="Stickers"
-                title="Stickers"
-                className={`mr-1.5 mb-1.5 flex size-9 shrink-0 items-center justify-center rounded-full transition ${
-                  stickersOpen ? 'text-[var(--accent)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Smile className="size-[23px]" strokeWidth={1.7} />
-              </button>}
+              {onSendSticker && (
+                <button
+                  data-sticker-toggle
+                  onClick={() => setStickersOpen((v) => !v)}
+                  aria-label="Stickers"
+                  title="Stickers"
+                  className={`mr-1.5 mb-1.5 flex size-9 shrink-0 items-center justify-center rounded-full transition ${
+                    stickersOpen ? 'text-[var(--accent)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Smile className="size-[23px]" strokeWidth={1.7} />
+                </button>
+              )}
             </>
           )}
         </div>
@@ -456,7 +487,8 @@ export function Composer({
           </div>
         )}
         <button
-          onPointerDown={!canSend && mode === 'idle' ? onMicDown : undefined}
+          disabled={!canSendMedia && !canSend}
+          onPointerDown={canSendMedia && !canSend && mode === 'idle' ? onMicDown : undefined}
           onPointerMove={onMicMove}
           onPointerUp={onMicUp}
           onPointerCancel={() => stopRecording(false)}
@@ -475,12 +507,14 @@ export function Composer({
             }
           }}
           onContextMenu={(e) => e.preventDefault()}
-          aria-label={mode === 'locked' ? 'Send voice message' : canSend ? 'Send' : 'Hold to record a voice message'}
-          title={mode === 'locked' ? 'Send (Enter)' : canSend ? 'Send (Enter)' : 'Hold to record, release to send'}
-          className={`relative flex size-11 touch-none md:size-12 items-center justify-center rounded-full bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-white shadow-lg shadow-violet-500/30 transition select-none active:brightness-110 ${
+          aria-label={mode === 'locked' ? 'Send voice message' : showSend ? 'Send' : 'Hold to record a voice message'}
+          title={mode === 'locked' ? 'Send (Enter)' : showSend ? 'Send (Enter)' : 'Hold to record, release to send'}
+          className={`relative flex size-11 touch-none md:size-12 items-center justify-center rounded-full bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-white shadow-lg shadow-violet-500/30 transition select-none active:brightness-110 disabled:opacity-50 ${
             mode === 'holding' ? 'scale-[1.35]' : 'hover:brightness-110'
           }`}
-          style={mode === 'holding' ? { transform: `translate(${drag.dx * 0.25}px, ${drag.dy * 0.25}px) scale(1.35)` } : undefined}
+          style={
+            mode === 'holding' ? { transform: `translate(${drag.dx * 0.25}px, ${drag.dy * 0.25}px) scale(1.35)` } : undefined
+          }
         >
           {mode === 'holding' && (
             <span
@@ -488,8 +522,8 @@ export function Composer({
               style={{ transform: `scale(${1 + level * 0.9})` }}
             />
           )}
-          <span key={mode === 'locked' || canSend ? 'send' : 'mic'} className="relative animate-in">
-            {mode === 'locked' || canSend ? <SendHorizontal className="size-5" /> : <Mic className="size-5" />}
+          <span key={mode === 'locked' || showSend ? 'send' : 'mic'} className="relative animate-in">
+            {mode === 'locked' || showSend ? <SendHorizontal className="size-5" /> : <Mic className="size-5" />}
           </span>
         </button>
       </div>

@@ -13,6 +13,7 @@ import {
   type StickerItem,
 } from '@/lib/api';
 import { connectLive } from '@/lib/live';
+import { NewTeamDialog } from './NewTeamDialog';
 import { refreshStickers } from './StickerPicker';
 import { CHANNEL_META } from './Avatar';
 import { ChatView } from './ChatView';
@@ -45,6 +46,7 @@ function byLatest(a: Conversation, b: Conversation) {
 export function Inbox() {
   const [me, setMe] = useState<Me | null>(null);
   const [teamOpen, setTeamOpen] = useState(false);
+  const [newTeamOpen, setNewTeamOpen] = useState(false);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -112,8 +114,9 @@ export function Inbox() {
   }, [me, toast]);
 
   // Initial load, once logged in.
+  const loggedIn = !!me;
   useEffect(() => {
-    if (!me) return;
+    if (!loggedIn) return;
     Promise.all([api.channels(), api.conversations()])
       .then(([ch, conv]) => {
         setChannels(ch);
@@ -121,7 +124,7 @@ export function Inbox() {
       })
       .catch((e: Error) => toast(e.message))
       .finally(() => setLoadingList(false));
-  }, [me, toast]);
+  }, [loggedIn, toast]);
 
   /** Load the newest messages of a chat, keeping any that are still being sent. */
   const loadThread = useCallback(
@@ -151,8 +154,9 @@ export function Inbox() {
   );
 
   // Live updates.
+  const meId = me?.id;
   useEffect(() => {
-    if (!me) return;
+    if (!meId) return;
     const onMessage = ({ conversation, message }: { conversation: Conversation; message: Message }) => {
       const isOpen = selectedRef.current === conversation.id && document.visibilityState === 'visible';
 
@@ -182,7 +186,9 @@ export function Inbox() {
         ].sort(byLatest),
       );
       setChannels((prev) =>
-        prev.some((c) => c.id === conversation.channel.id) ? prev : [...prev, { ...conversation.channel, externalId: '' }],
+        prev.some((c) => c.id === conversation.channel.id)
+          ? prev
+          : [...prev, { ...conversation.channel, externalId: '', active: true }],
       );
     };
 
@@ -199,11 +205,22 @@ export function Inbox() {
       setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)));
     };
 
+    // An owner or admin changed what someone can do.
+    const refreshMe = () =>
+      void api
+        .me()
+        .then(setMe)
+        .catch(() => {});
+    const onAccess = ({ userId }: { userId: string }) => {
+      if (userId === meId) refreshMe();
+    };
+
     return connectLive({
       onConnect: (again) => {
         setConnected(true);
         if (!again) return;
         // Catch up on what arrived while we were disconnected.
+        refreshMe();
         api
           .conversations()
           .then((list) => setConversations([...list].sort(byLatest)))
@@ -212,10 +229,12 @@ export function Inbox() {
         if (open) loadThread(open);
       },
       onDisconnect: () => setConnected(false),
-      onAuthRequired: () => window.location.replace('/login'),
-      on: { 'message:new': onMessage, 'channels:changed': onChannels, 'conversation:read': onRead },
+      // Logged out, or another team was opened in this browser: load again (or go to the login page).
+      onAuthRequired: () =>
+        void api.session().then((user) => (user ? window.location.reload() : window.location.replace('/login'))),
+      on: { 'message:new': onMessage, 'channels:changed': onChannels, 'conversation:read': onRead, 'access:changed': onAccess },
     });
-  }, [me, loadThread]);
+  }, [meId, loadThread]);
 
   const openConversation = useCallback(
     (id: string) => {
@@ -486,7 +505,15 @@ export function Inbox() {
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [channels, conversations, source]);
-  const canManage = me?.role === 'owner' || me?.role === 'admin';
+  const canManage = !!me?.permissions.channels;
+  // Permission taken away while the page was open.
+  useEffect(() => {
+    if (!me) return;
+    if (!me.permissions.channels) setView('inbox');
+    if (!me.permissions.team) setTeamOpen(false);
+  }, [me]);
+
+  const closeNewTeam = useCallback(() => setNewTeamOpen(false), []);
 
   const openChannels = useCallback(() => {
     setSelectedId(null);
@@ -521,7 +548,7 @@ export function Inbox() {
 
   // Unread count in the browser tab title.
   useEffect(() => {
-    document.title = unread.all ? `(${unread.all}) DL Chat` : 'DL Chat';
+    document.title = unread.all ? `(${unread.all}) ChatDock` : 'ChatDock';
   }, [unread.all]);
 
   const logout = useCallback(async () => {
@@ -570,7 +597,9 @@ export function Inbox() {
         connected={connected}
         me={me}
         onTeam={() => setTeamOpen(true)}
+        onNewTeam={() => setNewTeamOpen(true)}
         onLogout={logout}
+        onError={toast}
       />
       {view === 'channels' ? (
         <ChannelsPage
@@ -589,6 +618,7 @@ export function Inbox() {
           <ConversationList
             ref={searchRef}
             hidden={!!selected}
+            teamName={me.teamName}
             title={source === 'all' ? 'Inbox' : CHANNEL_META[source].label}
             pages={source === 'all' ? undefined : pages}
             pageKind={source === 'all' ? undefined : source}
@@ -609,7 +639,8 @@ export function Inbox() {
           {selected && thread ? (
             <>
               <ChatView
-                meId={me?.id}
+                meId={me.id}
+                can={me.permissions}
                 conversation={selected}
                 messages={thread.messages}
                 loading={thread.loading && thread.messages.length === 0}
@@ -634,11 +665,12 @@ export function Inbox() {
               {infoOpen && <InfoPanel conversation={selected} messages={thread.messages} onClose={() => setInfoOpen(false)} />}
             </>
           ) : (
-            <EmptyState channels={channels} />
+            <EmptyState channels={channels} onConnect={canManage ? openChannels : undefined} />
           )}
         </>
       )}
       {teamOpen && <TeamPanel me={me} onClose={() => setTeamOpen(false)} onError={toast} />}
+      {newTeamOpen && <NewTeamDialog onClose={closeNewTeam} />}
       <Toasts toasts={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </div>
   );

@@ -3,6 +3,7 @@
 import { Cable, Inbox as InboxIcon, Moon, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ChannelType, Me } from '@/lib/api';
+import { Logo } from '@/components/Logo';
 import { CHANNEL_META } from './Avatar';
 import { UserMenu } from './UserMenu';
 
@@ -50,7 +51,9 @@ export function Rail({
   connected,
   me,
   onTeam,
+  onNewTeam,
   onLogout,
+  onError,
   hidden,
   channelsOpen,
   onChannels,
@@ -63,7 +66,9 @@ export function Rail({
   hidden?: boolean;
   me: Me;
   onTeam: () => void;
+  onNewTeam: () => void;
   onLogout: () => void;
+  onError: (msg: string) => void;
   source: Source;
   onSource: (s: Source) => void;
   unread: Record<Source, number>;
@@ -83,9 +88,7 @@ export function Rail({
     <nav
       className={`${hidden ? 'hidden md:flex' : 'flex'} order-last shrink-0 items-center justify-around gap-1 border-t border-[var(--border)] bg-[var(--surface)] px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),6px)] md:order-none md:w-[72px] md:flex-col md:justify-start md:gap-2 md:border-t-0 md:border-r md:px-0 md:py-4`}
     >
-      <div className="mb-3 hidden size-10 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-2)] text-sm font-bold tracking-tight text-white shadow-lg shadow-violet-500/25 md:flex">
-        DL
-      </div>
+      <Logo className="mb-3 hidden size-10 rounded-[9px] shadow-lg shadow-violet-500/25 md:block" />
 
       <RailButton
         label="All inboxes"
@@ -128,7 +131,7 @@ export function Rail({
             <span className={`relative inline-flex size-2.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
           </span>
         </div>
-        <UserMenu me={me} onTeam={onTeam} onLogout={onLogout} />
+        <UserMenu me={me} onTeam={onTeam} onNewTeam={onNewTeam} onLogout={onLogout} onError={onError} />
       </div>
     </nav>
   );

@@ -1,8 +1,8 @@
 'use client';
 
-import { ArrowDown, ChevronLeft, Clock, LoaderCircle, PanelRight, Users } from 'lucide-react';
+import { ArrowDown, ChevronLeft, Clock, LoaderCircle, PanelRight, Users, Eye } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Conversation, Message, StickerItem } from '@/lib/api';
+import type { Conversation, Me, Message, StickerItem } from '@/lib/api';
 import { dayLabel, sameDay } from '@/lib/format';
 import { Avatar, CHANNEL_META } from './Avatar';
 import { Composer, type ComposerHandle } from './Composer';
@@ -21,6 +21,7 @@ function sameRun(a: Message | undefined, b: Message) {
 
 export function ChatView({
   meId,
+  can,
   conversation,
   messages,
   loading,
@@ -37,6 +38,8 @@ export function ChatView({
   onBack,
 }: {
   meId?: string;
+  /** What this person may do. */
+  can: Me['permissions'];
   conversation: Conversation;
   messages: Message[];
   loading: boolean;
@@ -130,7 +133,13 @@ export function ChatView({
         >
           <ChevronLeft className="size-6" />
         </button>
-        <Avatar name={conversation.title} size="sm" channel={conversation.channel.type} group={isGroup} photo={conversation.avatarRef} />
+        <Avatar
+          name={conversation.title}
+          size="sm"
+          channel={conversation.channel.type}
+          group={isGroup}
+          photo={conversation.avatarRef}
+        />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold tracking-tight">{conversation.title}</h2>
           <p className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
@@ -145,7 +154,9 @@ export function ChatView({
           onClick={onToggleInfo}
           title="Details"
           className={`flex size-9 items-center justify-center rounded-lg transition ${
-            infoOpen ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+            infoOpen
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
           }`}
         >
           <PanelRight className="size-[18px]" strokeWidth={1.8} />
@@ -157,7 +168,7 @@ export function ChatView({
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes('Files')) return;
           e.preventDefault();
-          setDragging(true);
+          if (can.media) setDragging(true);
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
@@ -222,36 +233,50 @@ export function ChatView({
         </div>
 
         {/* Floating composer: messages scroll underneath it and stay visible around it, like Telegram. */}
-        <footer ref={footerRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),8px)] sm:px-4 md:px-6 md:pb-4">
+        <footer
+          ref={footerRef}
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),8px)] sm:px-4 md:px-6 md:pb-4"
+        >
           <div className="pointer-events-auto">
-            {(conversation.channel.type === 'facebook' || conversation.channel.business) && (
-              <ReplyWindowNotice messages={messages} platform={conversation.channel.type === 'facebook' ? 'Facebook' : 'Telegram'} />
+            {can.reply && (conversation.channel.type === 'facebook' || conversation.channel.business) && (
+              <ReplyWindowNotice
+                messages={messages}
+                platform={conversation.channel.type === 'facebook' ? 'Facebook' : 'Telegram'}
+              />
             )}
-            <Composer
-              ref={composerRef}
-              key={conversation.id}
-              placeholder={`Message ${conversation.title}`}
-              onSendText={(text) => {
-                setAtBottom(true);
-                onSend(text);
-              }}
-              onSendVoice={(audio, duration) => {
-                setAtBottom(true);
-                onSendVoice(audio, duration);
-              }}
-              onSendMedia={(file, caption) => {
-                setAtBottom(true);
-                onSendMedia(file, caption);
-              }}
-              onSendSticker={
-                conversation.channel.type === 'telegram'
-                  ? (sticker) => {
-                      setAtBottom(true);
-                      onSendSticker(sticker);
-                    }
-                  : undefined
-              }
-            />
+            {!can.reply ? (
+              <p className="mx-auto flex max-w-3xl items-center justify-center gap-2 rounded-[24px] bg-[var(--surface)]/92 px-4 py-3 text-center text-sm text-[var(--muted)] shadow-[0_4px_24px_rgba(0,0,0,0.10)] ring-1 ring-[var(--border)] backdrop-blur-xl">
+                <Eye className="size-4 shrink-0" /> You can read this chat, but not reply.
+              </p>
+            ) : (
+              <Composer
+                canSendMedia={can.media}
+                canEditStickers={can.stickers}
+                ref={composerRef}
+                key={conversation.id}
+                placeholder={`Message ${conversation.title}`}
+                onSendText={(text) => {
+                  setAtBottom(true);
+                  onSend(text);
+                }}
+                onSendVoice={(audio, duration) => {
+                  setAtBottom(true);
+                  onSendVoice(audio, duration);
+                }}
+                onSendMedia={(file, caption) => {
+                  setAtBottom(true);
+                  onSendMedia(file, caption);
+                }}
+                onSendSticker={
+                  can.media && conversation.channel.type === 'telegram'
+                    ? (sticker) => {
+                        setAtBottom(true);
+                        onSendSticker(sticker);
+                      }
+                    : undefined
+                }
+              />
+            )}
           </div>
         </footer>
 
@@ -259,10 +284,15 @@ export function ChatView({
           <StickerSetDialog
             name={openSet}
             onClose={() => setOpenSet(null)}
-            onSend={(sticker) => {
-              setAtBottom(true);
-              onSendSticker(sticker);
-            }}
+            canEdit={can.stickers}
+            onSend={
+              can.media
+                ? (sticker) => {
+                    setAtBottom(true);
+                    onSendSticker(sticker);
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -283,7 +313,6 @@ export function ChatView({
           </button>
         )}
       </div>
-
     </section>
   );
 }
@@ -321,15 +350,13 @@ function ReplyWindowNotice({ messages, platform }: { messages: Message[]; platfo
       <p>
         {closed ? (
           <>
-            <b>Reply window closed.</b> {platform} only allows replies within 24 hours of the customer&apos;s last message.
-            You can reply again when they write to you.
+            <b>Reply window closed.</b> {platform} only allows replies within 24 hours of the customer&apos;s last message. You
+            can reply again when they write to you.
           </>
         ) : (
           <>
-            <b>
-              {hours > 0 ? `${hours}h${minutes ? ` ${minutes}m` : ''}` : `${minutes} min`} left to reply.
-            </b>{' '}
-            {platform} only allows replies within 24 hours of the customer&apos;s last message.
+            <b>{hours > 0 ? `${hours}h${minutes ? ` ${minutes}m` : ''}` : `${minutes} min`} left to reply.</b> {platform} only
+            allows replies within 24 hours of the customer&apos;s last message.
           </>
         )}
       </p>

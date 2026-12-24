@@ -18,6 +18,8 @@ const TABS: { id: Tab; label: string }[] = [
 
 interface Props {
   title: string;
+  /** The open team, so nobody answers from the wrong one. */
+  teamName: string;
   channels: Channel[];
   conversations: Conversation[];
   loading: boolean;
@@ -142,6 +144,7 @@ function PagePicker({
 export const ConversationList = forwardRef<HTMLInputElement, Props>(function ConversationList(
   {
     title,
+    teamName,
     channels,
     conversations,
     loading,
@@ -167,7 +170,10 @@ export const ConversationList = forwardRef<HTMLInputElement, Props>(function Con
     >
       <header className="space-y-3 px-4 pt-5 pb-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-medium text-[var(--muted)]">{teamName}</p>
+            <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+          </div>
           <div className="flex items-center gap-2">
             {unreadTotal > 0 && <span className="text-xs font-medium text-[var(--muted)]">{unreadTotal} unread</span>}
             <ConnectMenu channels={channels} onManage={onManage} />

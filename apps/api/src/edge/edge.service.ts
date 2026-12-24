@@ -35,16 +35,16 @@ export class EdgeService {
   }
 
   /** Address for one browser's live connection; must be used right away. */
-  liveUrl(userId: string, tokenHash: string) {
-    return this.sign('GET', '/live', 30, `${userId}.${tokenHash}`).replace(/^http/, 'ws');
+  liveUrl(user: { id: string; teamId: string }, tokenHash: string) {
+    return this.sign('GET', '/live', 30, `${user.id}.${tokenHash}.${user.teamId}`).replace(/^http/, 'ws');
   }
 
-  emit(event: string, payload: unknown) {
-    this.post('/emit', { event, payload });
+  emit(teamId: string, event: string, payload: unknown) {
+    this.post(`/emit?team=${teamId}`, { event, payload });
   }
 
-  kick(target: { userId?: string; tokenHash?: string }) {
-    this.post('/kick', target);
+  kick(teamId: string, target: { userId?: string; tokenHash?: string }) {
+    this.post(`/kick?team=${teamId}`, target);
   }
 
   private post(path: string, body: unknown) {

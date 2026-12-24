@@ -1,14 +1,8 @@
-import {
-  ForbiddenException,
-  Injectable,
-  UnauthorizedException,
-  type CanActivate,
-  type ExecutionContext,
-} from '@nestjs/common';
+import { ForbiddenException, Injectable, UnauthorizedException, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { UserRole } from '../db/schema.js';
-import { ALLOW_PASSWORD_CHANGE, IS_PUBLIC, ROLES, SESSION_COOKIE } from './auth.decorators.js';
+import type { Permission } from '../db/schema.js';
+import { ALLOW_PASSWORD_CHANGE, CAN, IS_PUBLIC, SESSION_COOKIE } from './auth.decorators.js';
 import { AuthService, SESSION_TTL_MS } from './auth.service.js';
 
 export function sessionCookieOptions() {
@@ -52,8 +46,8 @@ export class AuthGuard implements CanActivate {
       throw new ForbiddenException({ message: 'Change your temporary password first.', code: 'PASSWORD_CHANGE_REQUIRED' });
     }
 
-    const roles = this.reflector.getAllAndOverride<UserRole[] | undefined>(ROLES, targets);
-    if (roles && !roles.includes(session.user.role)) {
+    const needed = this.reflector.getAllAndOverride<Permission[] | undefined>(CAN, targets);
+    if (needed?.some((p) => !session.user.permissions[p])) {
       throw new ForbiddenException("You don't have permission to do that.");
     }
     return true;

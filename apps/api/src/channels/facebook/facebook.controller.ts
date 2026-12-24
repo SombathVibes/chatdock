@@ -16,7 +16,7 @@ import {
   type RawBodyRequest,
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { Public, Roles } from '../../auth/auth.decorators.js';
+import { Can, CurrentUser, Public, type AuthUser } from '../../auth/auth.decorators.js';
 import { isServerless } from '../../common/background.js';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { FacebookService } from './facebook.service.js';
@@ -89,16 +89,16 @@ export class FacebookController {
   }
 
   /** "Connect Facebook Pages" button: opens Facebook's login window. */
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Get('channels/facebook/connect')
-  async connect(@Res() reply: FastifyReply) {
-    const status = this.facebook.status();
-    if (!status.loginReady) {
+  connect(@CurrentUser() user: AuthUser, @Res() reply: FastifyReply) {
+    if (!this.facebook.loginReady) {
       return this.back(reply, { facebook: 'error', message: 'Facebook is not set up on the server yet (see docs/facebook-setup.md).' });
     }
-    // Random state in a short-lived cookie: the callback only accepts the login we started.
+    // Random state in a short-lived cookie: the callback only accepts the login we started,
+    // and only for the team that started it (someone may log in to another team in between).
     const state = randomBytes(24).toString('base64url');
-    reply.setCookie(STATE_COOKIE, state, {
+    reply.setCookie(STATE_COOKIE, `${state}.${user.teamId}`, {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',
@@ -108,9 +108,10 @@ export class FacebookController {
     return reply.redirect(this.facebook.loginUrl(state, this.redirectUri()), 302);
   }
 
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Get('channels/facebook/callback')
   async callback(
+    @CurrentUser() user: AuthUser,
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
     @Query('error_description') error: string | undefined,
@@ -120,11 +121,11 @@ export class FacebookController {
     const expected = req.cookies?.[STATE_COOKIE];
     reply.clearCookie(STATE_COOKIE, { path: '/api/channels/facebook' });
     if (error) return this.back(reply, { facebook: 'error', message: error });
-    if (!code || !state || !expected || !sameText(state, expected)) {
+    if (!code || !state || !expected || !sameText(`${state}.${user.teamId}`, expected)) {
       return this.back(reply, { facebook: 'error', message: 'The Facebook login expired or was not started here. Please try again.' });
     }
     try {
-      const { connected, failed } = await this.facebook.completeLogin(code, this.redirectUri());
+      const { connected, failed } = await this.facebook.completeLogin(user.teamId, code, this.redirectUri());
       return this.back(reply, {
         facebook: 'connected',
         pages: connected.join(', '),
@@ -136,17 +137,17 @@ export class FacebookController {
     }
   }
 
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Delete('channels/facebook/pages/:pageId')
   @HttpCode(204)
-  async disconnect(@Param('pageId') pageId: string) {
-    await this.facebook.disconnect(pageId);
+  async disconnect(@CurrentUser() user: AuthUser, @Param('pageId') pageId: string) {
+    await this.facebook.disconnect(user.teamId, pageId);
   }
 
   /** For the "Connect Facebook Pages" screen. */
-  @Roles('owner', 'admin')
+  @Can('channels')
   @Get('channels/facebook/status')
-  status() {
-    return this.facebook.status();
+  status(@CurrentUser() user: AuthUser) {
+    return this.facebook.status(user.teamId);
   }
 }

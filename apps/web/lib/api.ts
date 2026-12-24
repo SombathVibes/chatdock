@@ -3,6 +3,8 @@
 
 export type ChannelType = 'telegram' | 'facebook';
 export type Role = 'owner' | 'admin' | 'agent';
+/** Features an owner or admin can switch on or off for one person. */
+export type Permission = 'reply' | 'media' | 'stickers' | 'channels' | 'team';
 
 export interface Channel {
   id: string;
@@ -11,11 +13,11 @@ export interface Channel {
   externalId: string;
   /** A personal Telegram account rather than the bot itself. */
   business: boolean;
+  /** false = disconnected; only its old chats are left. */
+  active: boolean;
 }
 
 export interface FacebookStatus {
-  webhookReady: boolean;
-  appIdSet: boolean;
   /** The "Connect Facebook Pages" button can be used. */
   loginReady: boolean;
   pages: { id: string; name: string }[];
@@ -91,8 +93,28 @@ export interface Me {
   username: string;
   displayName: string;
   role: Role;
+  permissions: Record<Permission, boolean>;
   mustChangePassword: boolean;
+  teamName: string;
 }
+
+/** The teams this person can switch between. */
+export interface MyTeams {
+  /** Id of the open team. */
+  current: string;
+  canCreate: boolean;
+  teams: { id: string; name: string; role: Role; unread: number }[];
+}
+
+export interface Invite {
+  id: string;
+  role: Role;
+  expiresAt: string;
+  createdBy: string;
+}
+
+/** Pages people use before they have an account. */
+const OPEN_PAGES = ['/login', '/signup', '/invite'];
 
 export interface TeamMember extends Me {
   disabledAt: string | null;
@@ -116,7 +138,7 @@ export class ApiError extends Error {
 function redirectForAuth(err: ApiError) {
   if (typeof window === 'undefined') return;
   const path = window.location.pathname;
-  if (err.status === 401 && path !== '/login') window.location.replace('/login');
+  if (err.status === 401 && !OPEN_PAGES.includes(path)) window.location.replace('/login');
   if (err.code === 'PASSWORD_CHANGE_REQUIRED' && path !== '/change-password') {
     window.location.replace('/change-password');
   }
@@ -143,7 +165,7 @@ const post = (body?: unknown): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-/** Vercel refuses requests over 4.5 MB; bigger files go through Cloudflare when DL Chat runs there. */
+/** Vercel refuses requests over 4.5 MB; bigger files go through Cloudflare when ChatDock runs there. */
 const DIRECT_UPLOAD_MAX = 4 * 1024 * 1024;
 
 /** Upload to the file store and return its id, or null when the API takes big files itself. */
@@ -203,6 +225,9 @@ export const api = {
     request<void>(`/channels/facebook/pages/${encodeURIComponent(pageId)}`, { method: 'DELETE' }),
   /** Admins only: every connected Facebook Page and Telegram group. */
   channelsOverview: () => request<ChannelsOverview>('/channels/overview'),
+  connectTelegramBot: (token: string) =>
+    request<{ username: string; privacyMode: boolean }>('/channels/telegram/bot', post({ token })),
+  disconnectTelegramBot: () => request<void>('/channels/telegram/bot', { method: 'DELETE' }),
   approveTelegramAccount: (channelId: string) => request<void>(`/channels/telegram/accounts/${channelId}/approve`, post()),
   removeTelegramAccount: (channelId: string) => request<void>(`/channels/telegram/accounts/${channelId}`, { method: 'DELETE' }),
   leaveTelegramGroup: (conversationId: string) =>
@@ -238,17 +263,40 @@ export const api = {
   // Auth
   login: (username: string, password: string) =>
     request<Me>('/auth/login', { ...post({ username, password }), noRedirect: true }),
+  /** What the login page may offer. */
+  authOptions: () => request<{ signup: boolean }>('/auth/options', { noRedirect: true }),
+  signup: (input: { teamName: string; username: string; displayName: string; password: string }) =>
+    request<Me>('/auth/signup', { ...post(input), noRedirect: true }),
+  checkInvite: (token: string) =>
+    request<{ teamName: string; role: Role }>('/auth/invite/check', { ...post({ token }), noRedirect: true }),
+  acceptInvite: (input: { token: string; username: string; displayName: string; password: string }) =>
+    request<Me>('/auth/invite/accept', { ...post(input), noRedirect: true }),
+  joinWithLogin: (input: { token: string; username: string; password: string }) =>
+    request<Me>('/auth/invite/login', { ...post(input), noRedirect: true }),
+  /** Join with the account that is logged in here. */
+  joinTeam: (token: string) => request<Me>('/auth/invite/join', { ...post({ token }), noRedirect: true }),
+  /** Who is logged in, or null. Never sends anyone to the login page. */
+  session: () => request<Me>('/auth/me', { noRedirect: true }).catch(() => null),
   logout: () => request<void>('/auth/logout', { ...post(), noRedirect: true }),
   me: () => request<Me>('/auth/me'),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<void>('/auth/password', post({ currentPassword, newPassword })),
 
+  // The person's own teams. Each change opens another team: load the page again after it.
+  teams: () => request<MyTeams>('/teams'),
+  createTeam: (name: string) => request<Me>('/teams', post({ name })),
+  openTeam: (id: string) => request<Me>(`/teams/${id}/open`, post()),
+  leaveTeam: () => request<Me>('/teams/leave', post()),
+
   // Team
   users: () => request<TeamMember[]>('/users'),
-  createUser: (input: { username: string; displayName: string; role: Role }) =>
-    request<{ user: Me; temporaryPassword: string }>('/users', post(input)),
-  updateUser: (id: string, patch: { displayName?: string; role?: Role; disabled?: boolean }) =>
-    request<Me>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  invites: () => request<Invite[]>('/invites'),
+  createInvite: (role: Role) => request<{ token: string; role: Role; expiresAt: string }>('/invites', post({ role })),
+  cancelInvite: (id: string) => request<void>(`/invites/${id}`, { method: 'DELETE' }),
+  updateUser: (
+    id: string,
+    patch: { displayName?: string; role?: Role; disabled?: boolean; permissions?: Partial<Record<Permission, boolean>> },
+  ) => request<Me>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>(`/users/${id}/reset-password`, post()),
 };
 

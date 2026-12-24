@@ -13,7 +13,7 @@ export function refreshStickers() {
   cached = null;
 }
 
-export function Thumb({ item, size = "size-14" }: { item: StickerItem; size?: string }) {
+export function Thumb({ item, size = 'size-14' }: { item: StickerItem; size?: string }) {
   // A still thumbnail keeps a grid of 40 stickers light; stickers without one are drawn for real.
   if (item.thumbId) {
     return (
@@ -25,7 +25,16 @@ export function Thumb({ item, size = "size-14" }: { item: StickerItem; size?: st
 }
 
 /** Telegram-style sticker panel: recent stickers and sticker sets, with tabs at the bottom. */
-export function StickerPicker({ onPick, onClose }: { onPick: (item: StickerItem) => void; onClose: () => void }) {
+export function StickerPicker({
+  onPick,
+  onClose,
+  canEdit,
+}: {
+  onPick: (item: StickerItem) => void;
+  onClose: () => void;
+  /** May add and remove sets. */
+  canEdit: boolean;
+}) {
   const [data, setData] = useState<StickerPickerData | null>(null);
   const [tab, setTab] = useState('recent');
   const [discover, setDiscover] = useState<DiscoverSet[] | null>(null);
@@ -72,7 +81,10 @@ export function StickerPicker({ onPick, onClose }: { onPick: (item: StickerItem)
   // Discover tab: popular sets, loaded when first opened.
   useEffect(() => {
     if (tab !== 'discover' || discover) return;
-    api.discoverStickers().then(setDiscover).catch(() => setError('Could not load sticker sets'));
+    api
+      .discoverStickers()
+      .then(setDiscover)
+      .catch(() => setError('Could not load sticker sets'));
   }, [tab, discover]);
 
   async function reload() {
@@ -122,7 +134,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (item: StickerItem)
         <p className="truncate text-xs font-semibold tracking-wide text-[var(--muted)] uppercase">
           {tab === 'recent' ? 'Recent' : tab === 'discover' ? 'Add sticker sets' : current?.title}
         </p>
-        {current && (
+        {current && canEdit && (
           <button
             onClick={() => removeSet(current.name)}
             className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:bg-rose-500/10 hover:text-rose-500"
@@ -178,20 +190,27 @@ export function StickerPicker({ onPick, onClose }: { onPick: (item: StickerItem)
         )}
         {data && tab !== 'discover' && items.length === 0 && (
           <p className="px-6 pt-16 text-center text-sm text-[var(--muted)]">
-            No stickers yet. Stickers people send in your chats show up here, or add sets with <b>+</b>.
+            No stickers yet. Stickers people send in your chats show up here
+            {canEdit ? (
+              <>
+                , or add sets with <b>+</b>
+              </>
+            ) : null}
+            .
           </p>
         )}
         <div className="grid grid-cols-5 gap-1">
-          {tab !== 'discover' && items.map((item) => (
-            <button
-              key={item.fileId}
-              onClick={() => onPick(item)}
-              title={item.emoji ?? undefined}
-              className="flex aspect-square items-center justify-center rounded-xl transition hover:scale-110 hover:bg-[var(--surface-2)] active:scale-95"
-            >
-              <Thumb item={item} />
-            </button>
-          ))}
+          {tab !== 'discover' &&
+            items.map((item) => (
+              <button
+                key={item.fileId}
+                onClick={() => onPick(item)}
+                title={item.emoji ?? undefined}
+                className="flex aspect-square items-center justify-center rounded-xl transition hover:scale-110 hover:bg-[var(--surface-2)] active:scale-95"
+              >
+                <Thumb item={item} />
+              </button>
+            ))}
         </div>
       </div>
 
@@ -215,9 +234,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (item: StickerItem)
               {busy && pending === link ? <LoaderCircle className="size-4 animate-spin" /> : 'Add'}
             </button>
           </div>
-          <p className="mt-1.5 text-[11px] text-[var(--muted)]">
-            Tip: click any sticker in a chat to add its whole set.
-          </p>
+          <p className="mt-1.5 text-[11px] text-[var(--muted)]">Tip: click any sticker in a chat to add its whole set.</p>
         </div>
       )}
       {error && <p className="px-3 pb-2 text-xs text-rose-500">{error}</p>}
@@ -232,9 +249,11 @@ export function StickerPicker({ onPick, onClose }: { onPick: (item: StickerItem)
             {set.stickers[0] ? <Thumb item={set.stickers[0]} /> : set.title.slice(0, 2)}
           </TabButton>
         ))}
-        <TabButton active={tab === 'discover'} onClick={() => setTab('discover')} title="Add sticker sets">
-          <Plus className="size-5" />
-        </TabButton>
+        {canEdit && (
+          <TabButton active={tab === 'discover'} onClick={() => setTab('discover')} title="Add sticker sets">
+            <Plus className="size-5" />
+          </TabButton>
+        )}
       </div>
     </div>
   );

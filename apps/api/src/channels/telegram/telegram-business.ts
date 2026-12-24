@@ -8,7 +8,7 @@ export const BUSINESS_PREFIX = 'biz:';
 /**
  * - pending: someone connected the bot to their account; an owner/admin must approve it.
  * - approved: messages come in.
- * - removed: turned off in DL Chat; messages are ignored.
+ * - removed: turned off in ChatDock; messages are ignored.
  */
 export type BusinessStatus = 'pending' | 'approved' | 'removed';
 
@@ -39,11 +39,12 @@ export class TelegramBusiness {
   constructor(
     private readonly inbox: InboxService,
     private readonly logger: Logger,
+    private readonly teamId: string,
   ) {}
 
   /** Read the saved accounts of this bot. */
   async load(botId: number) {
-    const rows = await this.inbox.channelsOfType('telegram');
+    const rows = await this.inbox.channelsOfType(this.teamId, 'telegram');
     // No await below: other requests never see a half-filled list.
     this.accounts.clear();
     for (const row of rows) {
@@ -87,6 +88,7 @@ export class TelegramBusiness {
       status,
     };
     const channel = await this.inbox.upsertChannel({
+      teamId: this.teamId,
       type: 'telegram',
       externalId: `${BUSINESS_PREFIX}${conn.user.id}`,
       name,
@@ -97,7 +99,7 @@ export class TelegramBusiness {
     this.logger.log(
       `Telegram account ${conn.is_enabled ? 'connected' : 'disconnected'} (${status}, ${account.canReply ? 'can' : 'cannot'} reply)`,
     );
-    this.inbox.notifyChannelsChanged();
+    this.inbox.notifyChannelsChanged(this.teamId);
     return account;
   }
 
@@ -106,8 +108,8 @@ export class TelegramBusiness {
     if (!account) return false;
     account.status = status;
     const { channelId: _, ...business } = account;
-    await this.inbox.setChannelConfig(channelId, { business });
-    this.inbox.notifyChannelsChanged();
+    await this.inbox.patchChannelConfig(channelId, { business });
+    this.inbox.notifyChannelsChanged(this.teamId);
     return true;
   }
 }

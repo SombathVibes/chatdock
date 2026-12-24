@@ -68,7 +68,8 @@ function FacebookSection({ channels, onManage }: { channels: Channel[]; onManage
       .catch(() => {});
   }, []);
   const isAdmin = status !== null;
-  const pages = status?.pages ?? channels.filter((c) => c.type === 'facebook').map((c) => ({ id: c.externalId, name: c.name }));
+  const pages =
+    status?.pages ?? channels.filter((c) => c.type === 'facebook' && c.active).map((c) => ({ id: c.externalId, name: c.name }));
 
   function copy(id: string) {
     void navigator.clipboard.writeText(`https://m.me/${id}`);
@@ -140,9 +141,7 @@ function FacebookSection({ channels, onManage }: { channels: Channel[]; onManage
           </span>
           <span className="min-w-0">
             <span className="block text-[13px] font-semibold">Connect Facebook Pages</span>
-            <span className="block text-xs text-[var(--muted)]">
-              Not set up on the server yet. Follow docs/facebook-setup.md.
-            </span>
+            <span className="block text-xs text-[var(--muted)]">Not available on this server yet.</span>
           </span>
         </div>
       )}
@@ -153,7 +152,7 @@ function FacebookSection({ channels, onManage }: { channels: Channel[]; onManage
 export function ConnectMenu({ channels, onManage }: { channels: Channel[]; onManage?: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const telegram = channels.filter((c) => c.type === 'telegram' && !c.business);
+  const telegram = channels.filter((c) => c.type === 'telegram' && !c.business && c.active);
 
   useEffect(() => {
     if (!open) return;
@@ -193,8 +192,21 @@ export function ConnectMenu({ channels, onManage }: { channels: Channel[]; onMan
             <TelegramMark className="size-3 text-telegram" /> Telegram
           </p>
           {telegram.length === 0 && (
-            <p className="p-3 text-[13px] text-[var(--muted)]">
-              No Telegram bot connected yet. Add <code className="font-mono">TELEGRAM_BOT_TOKEN</code> to the API settings.
+            <p className="px-2 py-1.5 text-xs text-[var(--muted)]">
+              No Telegram bot yet.{' '}
+              {onManage ? (
+                <button
+                  onClick={() => {
+                    setOpen(false);
+                    onManage();
+                  }}
+                  className="font-semibold text-[var(--accent)]"
+                >
+                  Connect one on the Channels page
+                </button>
+              ) : (
+                'An owner or admin can connect one.'
+              )}
             </p>
           )}
           {telegram.map((channel) => (

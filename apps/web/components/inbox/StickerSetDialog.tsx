@@ -14,17 +14,24 @@ export function StickerSetDialog({
   name,
   onClose,
   onSend,
+  canEdit,
 }: {
   name: string;
   onClose: () => void;
-  onSend: (item: StickerItem) => void;
+  /** Missing when this person may not send stickers. */
+  onSend?: (item: StickerItem) => void;
+  /** May add and remove sets. */
+  canEdit: boolean;
 }) {
   const [set, setSet] = useState<(StickerSetData & { added: boolean }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.stickerSet(name).then(setSet).catch((e: Error) => setError(e.message));
+    api
+      .stickerSet(name)
+      .then(setSet)
+      .catch((e: Error) => setError(e.message));
   }, [name]);
 
   useEffect(() => {
@@ -68,7 +75,11 @@ export function StickerSetDialog({
         <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3">
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-semibold">{set?.title ?? 'Stickers'}</p>
-            {set && <p className="text-xs text-[var(--muted)]">{set.stickers.length} stickers · click one to send it</p>}
+            {set && (
+              <p className="text-xs text-[var(--muted)]">
+                {set.stickers.length} stickers{onSend ? ' · click one to send it' : ''}
+              </p>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -90,8 +101,9 @@ export function StickerSetDialog({
             {set?.stickers.map((item) => (
               <button
                 key={item.fileId}
+                disabled={!onSend}
                 onClick={() => {
-                  onSend(item);
+                  onSend?.(item);
                   onClose();
                 }}
                 title={item.emoji ?? undefined}
@@ -103,7 +115,7 @@ export function StickerSetDialog({
           </div>
         </div>
 
-        {set && (
+        {set && canEdit && (
           <div className="border-t border-[var(--border)] p-3">
             <button
               onClick={toggle}

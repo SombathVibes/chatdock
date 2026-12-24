@@ -1,11 +1,12 @@
 'use client';
 
-import { Check, Link2, LoaderCircle, LogOut, MessagesSquare, Search, Unplug, UserRound, X } from 'lucide-react';
+import { Bot, Check, Link2, LoaderCircle, LogOut, MessagesSquare, Search, Unplug, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type ChannelItem, type ChannelsOverview } from '@/lib/api';
 import { listTime } from '@/lib/format';
 import { Avatar, FacebookMark, TelegramMark } from './Avatar';
 import { ConnectAccountDialog } from './ConnectAccountDialog';
+import { ConnectBotDialog } from './ConnectBotDialog';
 
 type Filter = 'all' | 'facebook' | 'telegram';
 
@@ -40,6 +41,7 @@ export function ChannelsPage({
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [botDialog, setBotDialog] = useState(false);
 
   const load = useCallback(
     () =>
@@ -117,7 +119,7 @@ export function ChannelsPage({
         : '',
       'Old chats stay in the inbox.',
     ].filter(Boolean);
-    if (!confirm(`Remove ${name} from DL Chat?\n\n${lines.join('\n')}`)) return;
+    if (!confirm(`Remove ${name} from ChatDock?\n\n${lines.join('\n')}`)) return;
 
     setBusy(new Set(list.map((i) => i.id)));
     const failed: string[] = [];
@@ -150,6 +152,25 @@ export function ChannelsPage({
     try {
       if (approve) await api.approveTelegramAccount(request.id);
       else await api.removeTelegramAccount(request.id);
+    } catch (e) {
+      onError((e as Error).message);
+    }
+    await load();
+    setBusy(new Set());
+    onChanged();
+  }
+
+  async function disconnectBot() {
+    const name = `@${data?.telegram.username}`;
+    if (
+      !confirm(
+        `Disconnect ${name} from ChatDock?\n\nNew Telegram messages stop coming in, and nobody can reply to old Telegram chats. Old chats stay in the inbox.`,
+      )
+    )
+      return;
+    setBusy(new Set(['bot']));
+    try {
+      await api.disconnectTelegramBot();
     } catch (e) {
       onError((e as Error).message);
     }
@@ -192,6 +213,11 @@ export function ChannelsPage({
                   <FacebookMark className="size-4" /> Add Facebook Pages
                 </a>
               )}
+              {data && !data.telegram.username && (
+                <button onClick={() => setBotDialog(true)} className={`${button} bg-telegram text-white hover:brightness-110`}>
+                  <TelegramMark className="size-4" /> Connect Telegram bot
+                </button>
+              )}
               {data?.telegram.username && (
                 <a
                   href={`https://t.me/${data.telegram.username}?startgroup=true`}
@@ -212,6 +238,22 @@ export function ChannelsPage({
               )}
             </div>
           </div>
+
+          {data?.telegram.username && (
+            <div className="flex items-center gap-2 text-[13px] text-[var(--muted)]">
+              <Bot className="size-4 text-telegram" />
+              <span className="min-w-0 truncate">
+                Telegram bot: <b className="font-medium text-[var(--text)]">@{data.telegram.username}</b>
+              </span>
+              <button
+                onClick={() => void disconnectBot()}
+                disabled={busy.size > 0}
+                className="rounded-lg px-2 py-1 text-xs font-medium hover:bg-rose-500/10 hover:text-rose-600 disabled:opacity-60"
+              >
+                Disconnect
+              </button>
+            </div>
+          )}
 
           {data?.requests.map((r) => (
             <div
@@ -380,7 +422,13 @@ export function ChannelsPage({
                 <div className="flex shrink-0 items-center gap-1">
                   <button
                     onClick={() => onOpen(item)}
-                    title={item.kind === 'facebook' ? 'Show this Page’s chats' : item.kind === 'business' ? 'Show this account’s chats' : 'Open this group'}
+                    title={
+                      item.kind === 'facebook'
+                        ? 'Show this Page’s chats'
+                        : item.kind === 'business'
+                          ? 'Show this account’s chats'
+                          : 'Open this group'
+                    }
                     aria-label={`Open ${item.name}`}
                     className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--muted)] transition hover:bg-[var(--surface)] hover:text-[var(--text)]"
                   >
@@ -402,7 +450,7 @@ export function ChannelsPage({
                     <button
                       onClick={() => void remove([item])}
                       disabled={busy.size > 0}
-                      title={item.kind === 'telegram' ? 'The bot leaves this group' : 'Remove from DL Chat'}
+                      title={item.kind === 'telegram' ? 'The bot leaves this group' : 'Remove from ChatDock'}
                       aria-label={`Remove ${item.name}`}
                       className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--muted)] transition hover:bg-rose-500/10 hover:text-rose-600 disabled:opacity-60"
                     >
@@ -426,14 +474,27 @@ export function ChannelsPage({
               {query
                 ? `Nothing matches “${query}”.`
                 : filter === 'telegram'
-                  ? 'No Telegram groups yet. Click “Add Telegram group” above.'
+                  ? data.telegram.username
+                    ? 'No Telegram groups yet. Click “Add Telegram group” above.'
+                    : 'No Telegram bot yet. Click “Connect Telegram bot” above.'
                   : filter === 'facebook'
                     ? 'No Facebook Pages yet. Click “Add Facebook Pages” above.'
-                    : 'Nothing connected yet. Use the buttons above.'}
+                    : data.telegram.username
+                      ? 'No groups or Pages yet. Use the buttons above.'
+                      : 'Nothing connected yet. Use the buttons above.'}
             </li>
           )}
         </ul>
       </div>
+      {botDialog && (
+        <ConnectBotDialog
+          onClose={() => setBotDialog(false)}
+          onConnected={() => {
+            void load();
+            onChanged();
+          }}
+        />
+      )}
       {connecting && data?.telegram.username && (
         <ConnectAccountDialog
           username={data.telegram.username}

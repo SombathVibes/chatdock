@@ -64,7 +64,8 @@ export default {
   async fetch(request, env) {
     if (!env.EDGE_SECRET) return new Response('EDGE_SECRET is not set', { status: 500 });
     const url = new URL(request.url);
-    const live = () => env.LIVE.get(env.LIVE.idFromName('inbox'));
+    // Each team has its own object, so its events can only reach its own browsers.
+    const live = (team) => env.LIVE.get(env.LIVE.idFromName(team ? `team:${team}` : 'inbox'));
 
     if (url.pathname === '/health') return Response.json({ ok: true });
 
@@ -73,13 +74,14 @@ export default {
       if (request.headers.get('origin') !== (env.WEB_ORIGIN ?? 'http://localhost:3000'))
         return new Response('Forbidden', { status: 403 });
       if (!(await signed(env.EDGE_SECRET, 'GET', url))) return new Response('Forbidden', { status: 403 });
-      return live().fetch(request);
+      return live(url.searchParams.get('who')?.split('.')[2]).fetch(request);
     }
 
     if (request.method === 'POST' && (url.pathname === '/emit' || url.pathname === '/kick')) {
       if (!(await fromApi(env.EDGE_SECRET, request))) return new Response('Forbidden', { status: 403 });
-      if (url.pathname === '/emit') await live().emit(await request.text());
-      else await live().kick(await request.json());
+      const room = live(url.searchParams.get('team'));
+      if (url.pathname === '/emit') await room.emit(await request.text());
+      else await room.kick(await request.json());
       return new Response(null, { status: 204 });
     }
 
@@ -136,7 +138,7 @@ function end(ws, code) {
   ws.close(code);
 }
 
-/** Holds the open inboxes. It sleeps between messages (hibernation), so idle connections cost nothing. */
+/** Holds one team's open inboxes. It sleeps between messages (hibernation), so idle connections cost nothing. */
 export class Live extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -145,7 +147,7 @@ export class Live extends DurableObject {
   }
 
   async fetch(request) {
-    // Already checked by the worker: who = "<user id>.<session hash>".
+    // Already checked by the worker: who = "<user id>.<session hash>.<team id>".
     const [userId, tokenHash] = (new URL(request.url).searchParams.get('who') ?? '').split('.');
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [`u:${userId}`, `s:${tokenHash}`]);

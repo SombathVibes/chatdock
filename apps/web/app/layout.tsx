@@ -5,8 +5,9 @@ import Script from 'next/script';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'DL Chat',
+  title: 'ChatDock',
   description: 'All your Telegram groups and Facebook Pages in one inbox',
+  icons: { icon: '/chatdock-icon.svg', apple: '/apple-touch-icon.png' },
 };
 
 // Phones: use the whole screen (notch/home bar handled with safe-area padding).
